@@ -107,7 +107,8 @@ aborts the run with the report kept, a rerun skips the finished patients, and a 
 701 x 701 x 433 grid. SimpleITK and BLAS threads are not capped per process, so N workers can use more than N cores.
 Ctrl-C in a terminal reaches the workers too. With N > 1, `kill -INT` sent to the parent process alone makes it wait for
 the patients already running, then stop with the report written; with N = 1 the patient runs in the parent and stops at
-once, as before.
+once, as before. A SIGTERM (Slurm's time limit) stops a run like Ctrl-C: the report lists what was done, and a rerun
+skips the finished patients.
 
 ## Input and output
 
