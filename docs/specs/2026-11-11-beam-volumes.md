@@ -27,7 +27,7 @@ a channel computed once, deterministically, from the plan.
 - **Units:** MU per fraction. Every voxel inside a control point's aperture receives that control point's weight; a
   voxel's value is the sum of the weights of every control point whose aperture contains it. No normalization.
 - **Inputs not in the plan rows:** `SourceAxisDistance` from each treatment beam of the RTPLAN header (`BeamSequence`,
-  read with `.get`); `PatientPosition` from the first planning-CT slice header (`ct_slices[0][1]`). Voxel centres come
+  read with `.get`); `PatientPosition` from the first planning-CT slice header (`ct_slices[0][1]`). Voxel centers come
   from the CT's full geometry (origin + direction · spacing · index, i.e. what `TransformIndexToPhysicalPoint` gives),
   never origin + spacing · index.
 - **Where:** computed in **convert** in a new module (`src/rt_dataprep/beam_volume.py`; not `plan_table`, whose AST test
@@ -78,7 +78,7 @@ a channel computed once, deterministically, from the plan.
 
 ## Geometry (IEC 61217, DICOM PS3.3 C.8.8.25.6)
 All rotations are right-handed about the named axis (counter-clockwise viewed from its positive end), angles in degrees.
-For a voxel centre `p` (DICOM patient coordinates, mm) and the control point's isocenter `c` (`isocenter_x/y/z` of that
+For a voxel center `p` (DICOM patient coordinates, mm) and the control point's isocenter `c` (`isocenter_x/y/z` of that
 row, filled forward):
 1. Patient-position map `P` to the IEC patient-support frame, applied to `d = p - c`: HFS `(x, z, -y)`,
    HFP `(-x, z, y)`, FFS `(-x, -z, -y)`, FFP `(x, -z, y)`.
@@ -95,14 +95,14 @@ couch 90 + G90 source inferior; collimator 90 turns a field long in X into one l
 at G0. Each patient position flips the expected side per step 1.
 
 ## Acceptance criteria
-1. A synthetic HFS static beam, G0/C0/couch 0, symmetric 100×100 mm jaw field, no MLC, isocenter at the CT centre:
+1. A synthetic HFS static beam, G0/C0/couch 0, symmetric 100×100 mm jaw field, no MLC, isocenter at the CT center:
    voxels at the isocenter plane with |x|,|z| < 45 mm hold the beam MU; voxels with |x| > 55 mm hold 0.
 2. Divergence: in the same case, the lateral half-width of the non-zero region at depth d below the isocenter plane
    (b_z = −d) is 50·(SAD+d)/SAD mm ± one voxel, checked at two depths.
 3. Gantry 90/180/270 (HFS): the beam enters from the patient's left / posterior / right, checked with an off-axis
    asymmetric jaw field whose open side identifies the direction.
 4. Patient positions HFP, FFS, FFP each place the G90 field per the step-1 map (checked as in 3), on a CT whose
-   direction matrix is not identity in at least one case (voxel centres via the full direction).
+   direction matrix is not identity in at least one case (voxel centers via the full direction).
 5. Rotation signs, each with a one-sided field so the sign is pinned: (a) HFS, couch 90, G90, symmetric field: the
    source is **inferior** (the field's divergence widens toward the patient's superior side, i.e. depth increases
    superiorly); (b) HFS, G0, C90, jaws open only on +X (`jaw_x1=0, jaw_x2=50`, Y symmetric): the lit region at the
@@ -154,7 +154,7 @@ at G0. Each patient position flips the expected side per step 1.
 
 ## Deferred
 - Filed: #283 real-cohort dose-overlap check; #284 bad plan.parquet preprocess test; #285 duplicate BeamNumber SAD lookup.
-- Modelling TableTopEccentricAngle / table pitch and roll (refused when non-zero, #287).
+- Modeling TableTopEccentricAngle / table pitch and roll (refused when non-zero, #287).
 - CT PatientPosition vs RTPLAN PatientSetupSequence disagreement.
 - Isocenter marker volume; per-beam volumes; inverse-square or attenuation variants.
 - Blocks, MLCY, decubitus positions.

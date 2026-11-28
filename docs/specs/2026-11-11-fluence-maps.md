@@ -10,7 +10,7 @@ weighted by MU. The owner put this ahead of the first real photon cohort run (20
 ## Problem
 The owner (physicist / ML developer) wants a per-beam fluence channel for **both** dose-prediction models and plan
 complexity / QA features (aperture area, modulation). beam_mu mixes all beams on the CT grid and samples apertures at voxel
-centres, so it gives neither a per-beam view nor exact aperture areas.
+centers, so it gives neither a per-beam view nor exact aperture areas.
 
 ## Decisions (owner, 2026-11-11 interview)
 - **Content:** one float32 NIfTI per plan, **`fluence_mu.nii.gz`**, shape (beams, 400, 400) as `sitk.GetArrayFromImage`
@@ -20,7 +20,7 @@ centres, so it gives neither a per-beam view nor exact aperture areas.
   collimator angle is **not** applied; gantry, couch, table-top, SAD and PatientPosition play no part. Column index
   increases toward IEC +X (the X2 jaw, the X2 leaf bank); row index increases toward IEC +Y (the Y2 jaw; leaf pair n+1 is at
   larger Y than pair n). (Owner: "BEV from source, +X/+Y increasing".)
-- **Grid:** fixed 1 mm pixels, 400 × 400, pixel centres at -199.5 … 199.5 mm on both axes (pixel j covers
+- **Grid:** fixed 1 mm pixels, 400 × 400, pixel centers at -199.5 … 199.5 mm on both axes (pixel j covers
   [j - 200, j - 199] mm). NIfTI geometry **as SimpleITK reads it**: origin (-199.5, -199.5, 0), spacing (1, 1, 1),
   identity direction; the third image axis is the beam index, not a distance. SimpleITK stores NIfTI in LPS, so nibabel
   shows affine diag(-1, -1, 1) with origin (199.5, 199.5, 0). The README says to index the array (or read with
@@ -42,7 +42,7 @@ centres, so it gives neither a per-beam view nor exact aperture areas.
   **never raises**: it returns `(jaws, leaves)`, or None when the aperture is not modelled. beam_mu does
   `_check(result is not None)` (REASON_BEAM_VOLUME), fluence the same with REASON_FLUENCE (owner, stress-test round).
   The helper also treats leaf boundaries that are not strictly increasing, or fewer than two of them (added in implementation: zero pairs would mis-slice `mlc_positions`), as not modelled (owner): a **new beam_mu
-  refusal**, for data beam_mu would otherwise assign to the wrong pair. All other beam_mu behaviour is unchanged.
+  refusal**, for data beam_mu would otherwise assign to the wrong pair. All other beam_mu behavior is unchanged.
 - **Where:** a new module `src/rt_dataprep/fluence.py` with its own fixed reason **`REASON_FLUENCE`**, entry point
   `fluence_mu(plan, rows)` returning `(image, beam_numbers)` (the plan for the BeamNumber check, compared as
   `int(BeamNumber)` like `_sads`; `beam_numbers` in slice order). `aperture(row)` is applied to **every** row, weight 0
@@ -100,7 +100,7 @@ centres, so it gives neither a per-beam view nor exact aperture areas.
   aperture rules (the owner's worry: divergence from beam_mu).
 - Rejected: a second function inside beam_volume.py (mixes two outputs and two reasons in one AST-pinned module).
 - Rejected: a separate pass over plan.parquet (a new CLI stage and a second reader of the parquet schema).
-- Rejected: pixel-centre sampling (biases area-based QA metrics by up to 0.5 mm per edge); constant transmission (needs a
+- Rejected: pixel-center sampling (biases area-based QA metrics by up to 0.5 mm per edge); constant transmission (needs a
   per-machine value); clipping off-grid apertures; listing beam numbers in a new SERIES_COLUMNS column (schema change).
 
 ## Acceptance criteria
