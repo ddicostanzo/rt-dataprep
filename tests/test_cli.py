@@ -295,8 +295,8 @@ def test_hu_window_needs_two_numbers_exit_2(argv, monkeypatch, capsys):
     assert exc.value.code == 2 and seen == [] and 'usage:' in capsys.readouterr().err
 
 
-# Flags are named after the output prefix, not the field: --resample is harmonize_spacing (1.25 mm), --initial-resample is resample (1 mm).
-STEP_FIELDS = {'--initial-resample': 'resample', '--rescale': 'rescale', '--ahe': 'ahe', '--resample': 'harmonize_spacing', '--reshape': 'reshape'}
+# --resample sets final_resample (1.25 mm), --initial-resample sets initial_resample (1 mm).
+STEP_FIELDS = {'--initial-resample': 'initial_resample', '--rescale': 'rescale', '--ahe': 'ahe', '--resample': 'final_resample', '--reshape': 'reshape'}
 
 
 @pytest.mark.parametrize('flags', [[flag] for flag in STEP_FIELDS] + [list(STEP_FIELDS)])
