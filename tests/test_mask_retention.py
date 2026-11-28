@@ -97,4 +97,4 @@ def test_retention_cli_option_reaches_the_steps(monkeypatch):
     monkeypatch.setattr(cli, 'preprocess', lambda *args, **kwargs: seen.append(args))
     cli.main(['preprocess', 'converted', 'out', '--resample', '--min-mask-retention', '0.75'])
     assert len(seen) == 1 and seen[0][2].min_mask_retention == 0.75
-    assert seen[0][2].harmonize_spacing and not seen[0][2].resample
+    assert seen[0][2].final_resample and not seen[0][2].initial_resample

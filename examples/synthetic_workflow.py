@@ -83,7 +83,7 @@ def run(workspace):
         raise RuntimeError('synthetic conversion had an unexpected outcome')
 
     # The four legacy steps, three geometric plus the CT rescale (the CLI's --initial-resample --rescale --resample --reshape), with a deliberately compact grid for a quick local example.
-    steps = PreprocessSteps(resample=True, rescale=True, harmonize_spacing=True, reshape=True,
+    steps = PreprocessSteps(initial_resample=True, rescale=True, final_resample=True, reshape=True,
                             new_spacing=(1, 1, 2), final_spacing=(1.25, 1.25, 2), new_shape=(16, 16, 8))
     preprocessing = preprocess(converted, processed, steps, workers=2)
     if any(row.outcome != 'preprocessed' for row in preprocessing.rows):

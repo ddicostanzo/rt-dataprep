@@ -42,7 +42,7 @@ KINDS = ('ct', 'dose', 'mask', 'applicator', 'line', 'plan', 'beam', 'fluence', 
 
 REASON_OUTSIDE_INPUT = 'output root is the converted root or inside it'
 REASON_NO_STEPS = 'no preprocessing step is on'
-REASON_ALLOW_CROP_STEPS = 'allow_crop needs a geometric step: resample, harmonize_spacing or reshape'
+REASON_ALLOW_CROP_STEPS = 'allow_crop needs a geometric step: resample, final_resample or reshape'
 REASON_NO_SERIES_STEPS = 'no preprocessing step that is on applies to an MR or PT series'
 REASON_EXISTS = 'output folder already exists'
 REASON_LOCKED = 'another preprocess run holds the output root lock'
@@ -85,10 +85,10 @@ RESHAPE_CENTERS = ('image', 'isocenter', 'dwells', 'roi', 'dose')
 
 @dataclass(frozen=True)
 class PreprocessSteps:
-    resample: bool = False  # initial resample to new_spacing, linear
+    initial_resample: bool = False  # initial resample to new_spacing, linear
     hu_window: tuple | None = None  # CT only: (LO, HI) HU, a clamp to [LO, HI] before rescale; a step of its own (huwindow_)
     rescale: bool = False  # CT only: (HU + 1024) / 4096
-    harmonize_spacing: bool = False  # final resample to final_spacing, linear
+    final_resample: bool = False  # final resample to final_spacing, linear
     reshape: bool = False  # crop/pad to new_shape, centered on the image or on reshape_center
     reshape_center: str = 'image'  # one of RESHAPE_CENTERS: where the reshape centers, a plan folder's own point; study folders always use the image center
     reshape_roi: tuple = ()  # ROI names tried in order, for reshape_center 'roi'
@@ -145,7 +145,7 @@ def resampled_size(size, spacing, new_spacing):
 def too_small(info, steps):
     """True when a resample step would leave a CT axis (read_info result) with no voxel."""
     size, spacing = info[0], info[2]
-    for on, target in ((steps.resample, steps.new_spacing), (steps.harmonize_spacing, steps.final_spacing)):
+    for on, target in ((steps.initial_resample, steps.new_spacing), (steps.final_resample, steps.final_spacing)):
         if on:
             size, spacing = resampled_size(size, spacing, target), target
     return bool((np.array(size) == 0).any())
@@ -278,7 +278,7 @@ def process_ct(ct, steps, center=None):
             raise CaseRefused(REASON_NONFINITE)
     def run():
         image = ct
-        if steps.resample:
+        if steps.initial_resample:
             image = resample_to(image, steps.new_spacing)
         if steps.hu_window:
             image = clip_hu(image, steps.hu_window)
@@ -286,7 +286,7 @@ def process_ct(ct, steps, center=None):
             image = rescale(image)
         if steps.ahe:
             image = equalize(image, *ahe_options(steps))
-        if steps.harmonize_spacing:
+        if steps.final_resample:
             image = resample_to(image, steps.final_spacing)
         if steps.reshape:
             pad_value = minimum(image)  # the pad value is the minimum of the CT entering reshape
@@ -376,7 +376,7 @@ def image_fov_mask(info, steps, center=None):
         mask.SetOrigin(origin)
         mask.SetSpacing(spacing)
         mask.SetDirection(direction)
-        for on, target in ((steps.resample, steps.new_spacing), (steps.harmonize_spacing, steps.final_spacing)):
+        for on, target in ((steps.initial_resample, steps.new_spacing), (steps.final_resample, steps.final_spacing)):
             if on:
                 new_size, new_origin, new_spacing, new_direction = reference_grid(mask, target)
                 mask = sitk.Resample(mask, new_size, sitk.Transform(), sitk.sitkNearestNeighbor,
@@ -408,8 +408,8 @@ def read_series(path):
 
 def output_name(name, steps, ct=False, image=False):
     """`name` with the prefixes of the steps that are on, newest first: ahe needs an image volume (CT, MR, PT), rescale and huwindow a CT; dose and masks get the geometric ones only."""
-    prefixes = [('reshape', steps.reshape), ('resample', steps.harmonize_spacing), ('ahe', image and steps.ahe),
-                ('rescale', ct and steps.rescale), ('huwindow', ct and steps.hu_window), ('initialresample', steps.resample)]
+    prefixes = [('reshape', steps.reshape), ('resample', steps.final_resample), ('ahe', image and steps.ahe),
+                ('rescale', ct and steps.rescale), ('huwindow', ct and steps.hu_window), ('initialresample', steps.initial_resample)]
     return ''.join(f'{prefix}_' for prefix, on in prefixes if on) + name
 
 
@@ -452,9 +452,9 @@ def preprocess(converted_root, out_root, steps=PreprocessSteps(), *, workers=1, 
     if (steps.reshape_center not in RESHAPE_CENTERS or (steps.reshape_center != 'image' and not steps.reshape)
             or (steps.reshape_center == 'roi') != bool(steps.reshape_roi)):
         raise ValueError(REASON_RESHAPE_CENTER)
-    if not (steps.resample or steps.rescale or steps.hu_window or steps.harmonize_spacing or steps.reshape or steps.ahe):
+    if not (steps.initial_resample or steps.rescale or steps.hu_window or steps.final_resample or steps.reshape or steps.ahe):
         raise ValueError(REASON_NO_STEPS)
-    if steps.allow_crop and not (steps.resample or steps.harmonize_spacing or steps.reshape):
+    if steps.allow_crop and not (steps.initial_resample or steps.final_resample or steps.reshape):
         raise ValueError(REASON_ALLOW_CROP_STEPS)
     if steps.hu_window:
         check_hu_window(steps.hu_window)
@@ -627,7 +627,7 @@ def preprocess_series(study_dir, out_dir, row, steps):
     """Write one study series into `out_dir` (made on the first write) and return its output name; a CaseRefused refuses this series only and writes nothing."""
     is_ct = row['modality'] == 'CT'
     steps = steps if is_ct else replace(steps, rescale=False, hu_window=None)  # the HU rescale and window are for CT only
-    if not (steps.resample or steps.rescale or steps.hu_window or steps.harmonize_spacing or steps.reshape or steps.ahe):
+    if not (steps.initial_resample or steps.rescale or steps.hu_window or steps.final_resample or steps.reshape or steps.ahe):
         raise CaseRefused(REASON_NO_SERIES_STEPS)  # a rescale-only run has nothing to do to an MR or PT: no read, no copy under another name
     source = study_dir / row['file']
     info = read_info(source)  # header first: a too-small series is refused without a pixel read (#141)
@@ -931,7 +931,7 @@ def entering_reshape_grid(info, steps):
     """(size, origin, spacing, direction) of the CT entering reshape, from its read_info header: the resample steps before it, as image_fov_mask runs them (hu_window, rescale and ahe keep the grid)."""
     def header_image(size, origin, spacing, direction):  # the four getters reference_grid reads from an image
         return SimpleNamespace(GetSize=lambda: size, GetOrigin=lambda: origin, GetSpacing=lambda: spacing, GetDirection=lambda: direction)
-    for on, target in ((steps.resample, steps.new_spacing), (steps.harmonize_spacing, steps.final_spacing)):
+    for on, target in ((steps.initial_resample, steps.new_spacing), (steps.final_resample, steps.final_spacing)):
         if on:
             info = reference_grid(header_image(*info), target)
     return info
@@ -947,7 +947,7 @@ def preprocess_plan(plan_dir, out_dir, steps):
         center = reshape_center_voxel(plan_dir, kept, ct, steps)
         if center is None:  # raised here, outside quiet_call: a plan with no center is refused alone and never becomes REASON_INTERNAL
             raise CaseRefused(REASON_NO_CENTER)
-    geometric = steps.resample or steps.harmonize_spacing or steps.reshape
+    geometric = steps.initial_resample or steps.final_resample or steps.reshape
     out_dir.mkdir()
     files, series_rows, cropped = [], [], 0
     for row in kept:  # the CT first: its final grid is the reference of the rest

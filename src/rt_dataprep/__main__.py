@@ -145,9 +145,9 @@ def main(argv=None):
                                                            ('final_spacing', args.final_spacing)) if value is not None}
             optional = {name: value for name, value in (('dose_retained_gy', args.dose_retained_gy), ('dose_retained_fraction', args.dose_retained_fraction),
                                                         ('ahe_bins', args.ahe_bins), ('ahe_clip_limit', args.ahe_clip_limit)) if value is not None}  # unset: the PreprocessSteps default
-            # flags are named after the output prefix: --initial-resample is the resample field, --resample is harmonize_spacing
+            # --resample sets final_resample: the flag keeps its output prefix (resample_)
             preprocess(args.converted, args.out, PreprocessSteps(
-                resample=args.initial_resample, rescale=args.rescale, hu_window=None if args.hu_window is None else tuple(args.hu_window), ahe=args.ahe, harmonize_spacing=args.resample, reshape=args.reshape,
+                initial_resample=args.initial_resample, rescale=args.rescale, hu_window=None if args.hu_window is None else tuple(args.hu_window), ahe=args.ahe, final_resample=args.resample, reshape=args.reshape,
                 reshape_center=args.reshape_center, reshape_roi=tuple(args.reshape_roi or ()),
                 legacy_linear_masks=args.legacy_linear_masks, series_fov_mask=args.series_fov_mask,
                 min_mask_retention=args.min_mask_retention, allow_crop=args.allow_crop, **grids, **optional,
