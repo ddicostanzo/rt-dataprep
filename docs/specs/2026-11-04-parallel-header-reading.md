@@ -64,7 +64,7 @@ real export sizes show reading is the bottleneck; nothing has measured that yet.
    `try: … finally: executor.shutdown(cancel_futures=True)`, never a `raise` inside an except block (a guard test forbids
    that). Queued reads don't run, only
    the reads already running are waited for, and the quiet state is restored after them. The existing
-   report-in-`finally` and partial-folder cleanup behaviour is unchanged.
+   report-in-`finally` and partial-folder cleanup behavior is unchanged.
 5. **CLI:** `--workers` accepts an integer of at least 1. Anything else is an argparse usage error (exit 2) whose text
    names no path from the run (argparse echoes only what was typed). `organize()` and `convert()` take `workers=1` as a
    keyword argument.

@@ -59,7 +59,7 @@ F2b fixes both.
 
 ## Approaches considered
 
-- **Chosen: a new `preprocess` command over a converted tree** (user, round 1). convert.py's behaviour is
+- **Chosen: a new `preprocess` command over a converted tree** (user, round 1). convert.py's behavior is
   unchanged.
 - Rejected: `convert --legacy-rnt` adding prefixed files beside the native ones. Convert's atomic patient write
   grows, and a settings change means a full re-convert.
@@ -82,7 +82,7 @@ F2b fixes both.
 | initial resample | `resample` (False) | `new_spacing` (1, 1, 1) mm, linear | CT | `initialresample` |
 | rescale | `rescale` (False) | `(HU + 1024) / 4096` | CT | `rescale` |
 | final spacing | `harmonize_spacing` (False) | `final_spacing` (1.25, 1.25, 1.25) mm, linear | CT | `resample` |
-| reshape | `reshape` (False) | centred crop/pad to `new_shape` (701, 701, 433) | CT | `reshape` |
+| reshape | `reshape` (False) | centered crop/pad to `new_shape` (701, 701, 433) | CT | `reshape` |
 | mask interpolation | `legacy_linear_masks` (False) | nearest → uint8 {0,1}; linear → float32 | masks | none |
 
 **Resample grid** (torchio 1.2.1 `Resample.get_reference_image`, read from source; user, J1). The input has size
@@ -91,12 +91,12 @@ F2b fixes both.
   `np.floor(N * s / s')` in float64 on `GetSpacing()` values, so float32 spacing read back from NIfTI rounds the
   same way.
 - torchio's `antialias` defaults to False in 1.2.1, so there is no smoothing step.
-- The centre `c = o + D·((N−1)·s/2)`, the midpoint of the first and last voxel centres in mm, is kept.
+- The center `c = o + D·((N−1)·s/2)`, the midpoint of the first and last voxel centers in mm, is kept.
 - The new origin is `c − D·((n−1)/2·s')`.
-- The direction stays `D`, and out-of-buffer voxels take 0. With `floor`, a CT voxel centre never falls outside the
+- The direction stays `D`, and out-of-buffer voxels take 0. With `floor`, a CT voxel center never falls outside the
   input's buffer, so the fill never reaches the CT.
 
-**Crop/pad** (torchio 1.2.1 `CropOrPad`, centred). Per axis the difference is `d = |target − size|`. `ceil(d/2)`
+**Crop/pad** (torchio 1.2.1 `CropOrPad`, centered). Per axis the difference is `d = |target − size|`. `ceil(d/2)`
 voxels are cropped or padded at the start of the axis and `floor(d/2)` at the end. Spacing and direction are
 unchanged, and the origin moves by the voxels added or removed at the start. The CT pad value is the minimum of
 the CT entering reshape, i.e. after rescale when it is on, matching legacy `CropOrPad(padding_mode=<min>)`.
@@ -147,7 +147,7 @@ their native names.
 | a row names a file that is not in the folder | plan row `refused`, `REASON_FILE_MISSING` |
 | a NIfTI file is unreadable | plan row `refused`, `REASON_FILE_UNREADABLE` |
 | a dose or mask is not on the native CT grid | plan row `refused`, `REASON_GRID`. Size must be equal; origin, spacing and direction are checked with `ORIGIN_ATOL_MM` and `series.DIRECTION_ATOL`, as F2a's mask check does (user, J3) |
-| a native dose or mask voxel with a nonzero value has its centre outside the final CT grid's buffer (continuous index outside [-0.5, n-0.5) on some axis), or a native mask with voxels comes out with none | plan row `refused`, `REASON_CROP` (user, plan review): a training label is never silently truncated |
+| a native dose or mask voxel with a nonzero value has its center outside the final CT grid's buffer (continuous index outside [-0.5, n-0.5) on some axis), or a native mask with voxels comes out with none | plan row `refused`, `REASON_CROP` (user, plan review): a training label is never silently truncated |
 | OSError while writing | patient row `refused`, `REASON_IO_ERROR`; the partial is removed |
 | a file-system error while reading an input (a disk or permission error that SimpleITK reports as a bad file) | patient row `refused`, `REASON_IO_ERROR`; the partial is removed (#47) |
 | any other exception | row with preprocess's own `REASON_INTERNAL` text, report flushed, `PreprocessAborted` raised; the CLI exits 1 with the fixed text |
@@ -168,7 +168,7 @@ place, so a rerun skips it.
   byte-equal to the input.
 - **A2.5d** The fixture is a synthetic dose on the native CT grid, as F2a writes it: linear in x inside a box and 0
   outside it. It runs under the preset, with a small `new_shape` that keeps the whole box.
-  - Inside the hull of the nonzero voxel centres, the output matches the analytic dose at the final voxel centres
+  - Inside the hull of the nonzero voxel centers, the output matches the analytic dose at the final voxel centers
     within 1e-4 Gy.
   - One native voxel or more outside that hull, the output is exactly 0.
 - **A2.5e** A cube mask with a side of at least 3 final voxels is checked under `--legacy-rnt`.
@@ -202,7 +202,7 @@ place, so a rerun skips it.
 - One `/dev` PR. New `src/rt_dataprep/preprocess.py` and `tests/test_preprocess.py`.
 - `__main__.py` gains the `preprocess` subcommand and handles `REASON_OUTSIDE_INPUT`, `REASON_NO_STEPS` and
   `PreprocessAborted`.
-- convert.py renames `_crash_site` (and `_atomic` if reused) as public. Its behaviour does not change.
+- convert.py renames `_crash_site` (and `_atomic` if reused) as public. Its behavior does not change.
 - `.gitignore` and `project-profile.yml` gain `preprocess_report.csv`.
 - phase1.md F2 points to this spec. Its parity command `convert --flat --legacy-rnt` is corrected to
   `convert`, then `preprocess --legacy-rnt --legacy-linear-masks`.
