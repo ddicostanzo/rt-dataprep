@@ -22,14 +22,14 @@ serial. Patients are independent, so the fix is one patient per worker process.
   `concurrent.futures.ProcessPoolExecutor(N)`. Never an `if workers == 1: old loop` branch.
 - RAM: documented only (help text and README). No probe, no clamp. Auto-sizing from a smoke benchmark is a separate
   issue.
-- Timing log: "X s total" stays wall clock; reading/converting/copying seconds are labelled as summed over patients.
+- Timing log: "X s total" stays wall clock; reading/converting/copying seconds are labeled as summed over patients.
 - /dev auto-merges when the review round is clean.
 - Per-process thread counts (SimpleITK, BLAS) stay at their defaults: capping can change float bits. Documented; a cap
   is a follow-up if real runs show oversubscription.
 - Organize handles an unexpected exception the way convert does: `REASON_INTERNAL` row, crash-site log line,
   `OrganizeAborted`, CLI exit 1 with a fixed text.
 
-## Behaviour
+## Behavior
 
 ### Common to all three stages
 

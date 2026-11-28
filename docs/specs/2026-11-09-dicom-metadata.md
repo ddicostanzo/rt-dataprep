@@ -162,7 +162,7 @@ headers inside test files.
 
 ## Deferred
 - Normalized values (ISO dates, floats, MBq); days-from-first-study; date shifting for sharing.
-- Beam-level detail (gantry/collimator angles, MU), ROI observation labels and colours, per-slice listings.
+- Beam-level detail (gantry/collimator angles, MU), ROI observation labels and colors, per-slice listings.
 - Birth date, name, ethnic group.
 - min/max of acquisition_date and acquisition_time are independent (a series across midnight loses the pairing); a NaN DS
   orders unpredictably.

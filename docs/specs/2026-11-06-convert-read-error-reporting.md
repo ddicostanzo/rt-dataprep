@@ -51,14 +51,14 @@ I/O error per patient, not as many "unreadable" plans the owner then chases one 
   in a file).
 - Rejected: a `paths=` argument on `quiet_call` (widens a contract also used for writes and mask runs).
 
-## Behaviour
+## Behavior
 
 ### `dicom_io.read_failure(path)` (moved, unchanged)
 
-`preprocess._read_failure` and `READ_CHUNK` move to `dicom_io` as `read_failure` and `READ_CHUNK`, same behaviour: read
+`preprocess._read_failure` and `READ_CHUNK` move to `dicom_io` as `read_failure` and `READ_CHUNK`, same behavior: read
 `path` with `open(path, 'rb')` in fixed chunks to the end; return on a clean read or FileNotFoundError; raise a bare
 `MemoryError` when `allocation_failure` recognizes the OSError; re-raise any other OSError, outside the except block.
-preprocess calls the moved helper and its behaviour is unchanged. Its tests move their patches from `pre.open`,
+preprocess calls the moved helper and its behavior is unchanged. Its tests move their patches from `pre.open`,
 `pre.READ_CHUNK` and `pre._read_failure` to `dicom_io.open`, `dicom_io.READ_CHUNK` and `dicom_io.read_failure`.
 Every caller goes through the module (`dicom_io.read_failure(...)`, as `_read_one` calls `dicom_io.read_header_core`),
 so a test can patch or spy on the one seam.
@@ -109,7 +109,7 @@ that also runs as root. Forced-error tests patch the module's `open` path-select
   test per site where none exists).
 - A5. A forced ENOMEM OSError from the re-read gives the patient's REASON_INTERNAL row and `convert` raises
   `ConvertAborted` (workers=1).
-- A6. With `Path.is_file` / `Path.is_dir` patched to return False (Python 3.14's behaviour), a plan folder with mode
+- A6. With `Path.is_file` / `Path.is_dir` patched to return False (Python 3.14's behavior), a plan folder with mode
   0o444 (listable, not enterable) gives the patient's REASON_IO_ERROR. A real chmod alone passes on 3.13 with no code
   change, so the patch is part of the criterion. Root-safe twin: `Path.stat` forced to raise PermissionError for that
   folder's entries only.

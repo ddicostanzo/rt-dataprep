@@ -26,14 +26,14 @@ masks (body) extend past a 400 x 400 x 320 mm box.
 - D2 Guards kept and extended: a mask, and now also a dose, whose native image has voxels but whose output has none
   refuses with `REASON_CROP` (owner). `--min-mask-retention` still applies with its current output/input measure.
   No built-in minimum retention (owner).
-- D3 Crop centre stays the image centre (today's `crop_or_pad`). Dose- or structure-centred crop: hardening issues.
+- D3 Crop center stays the image center (today's `crop_or_pad`). Dose- or structure-centered crop: hardening issues.
 - D4 `allow_crop` without a geometric step (resample, harmonize_spacing, reshape) is a usage error: `ValueError` from
   `preprocess()`, `parser.error` from the CLI.
 - D5 Every series.csv preprocess writes (plans and studies) has a trailing `retained` column
   (`PREPROCESSED_SERIES_COLUMNS = SERIES_COLUMNS + ['retained']`, owner); convert's series.csv is unchanged. The
   series.csv reader accepts either header; every other malformed check stays. Preprocess sets `retained` on every row
   it writes, so a row read from a preprocessed tree never carries a stale value (owner: overwrite).
-- D6 `retained` is a pure crop measure on the native grid (owner): the part of the native image whose voxel centres
+- D6 `retained` is a pure crop measure on the native grid (owner): the part of the native image whose voxel centers
   fall inside the final grid (continuous index in [-0.5, n - 0.5) on every axis, `check_crop`'s rule), over the whole.
   Dose: sum of dose values (integral; same voxel volume on both sides). Mask: sum of values (nonzero voxel count for
   binary masks). An empty native image gives 1.0. Exactly 1.0 when nothing is cut; resampling error never enters it.
@@ -73,7 +73,7 @@ masks (body) extend past a 400 x 400 x 320 mm box.
    dose and mask rows hold a float, CT, applicator, line and series rows are blank.
 7. A dose or mask whose foreground sits away from the final grid's edges has `retained` exactly 1.0, also when the
    spacing changes; a cropped one has the native in-grid fraction (a synthetic case with a known fraction, e.g. half a
-   box cut off). A coarser grid can legitimately put edge voxel centres outside it, so tests pick geometry accordingly.
+   box cut off). A coarser grid can legitimately put edge voxel centers outside it, so tests pick geometry accordingly.
 8. preprocess_report.csv has a trailing `cropped` column: a plan row counts its dose and mask files with
    `retained` < 1; an uncropped plan shows 0; patient-level and study rows are blank.
 9. A converted tree (old header) and a preprocessed tree (new header) both pass `check_rows`, `check_study_rows` and
@@ -90,7 +90,7 @@ masks (body) extend past a 400 x 400 x 320 mm box.
 - Bad CLI values or a grid option without its step: usage error before any work.
 
 ## Deferred (hardening issues)
-- Crop centred on the dose or on a named structure instead of the image centre.
+- Crop centered on the dose or on a named structure instead of the image center.
 - Applicator and reference-line points that fall outside the final grid (copied unchanged today).
 - manifest.csv column with the lowest `retained` per plan.
 - ~~A run summary log line counting plans with low `retained`.~~ Done (#226): the closing log line gains `; N plans cropped, M with retained < 0.9` before the replaced/kept counts (`LOW_RETAINED`).
