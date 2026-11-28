@@ -18,7 +18,7 @@
         "quiet_call(fn) where fn raises KeyboardInterrupt('SYNTHETIC_x') raises KeyboardInterrupt with empty args, __context__ None and __cause__ None, and pydicom settings, the pydicom logger, logging.disable, the ITK warning display, fds 1/2 and sys.stdout/stderr are restored",
         "SystemExit('SYNTHETIC_x') from fn becomes SystemExit(1); SystemExit(3) stays SystemExit(3); SystemExit() / SystemExit(None) keeps a None code; nothing chained",
         "A BaseException subclass whose constructor needs arguments, raised from fn, becomes a bare KeyboardInterrupt(); any other non-Exception BaseException is re-raised as bare type(exc)(); all raised after the except block",
-        "Exception and MemoryError behaviour of quiet_call is unchanged (existing tests pass unmodified)",
+        "Exception and MemoryError behavior of quiet_call is unchanged (existing tests pass unmodified)",
         "With os.dup failing on its second call, _fds_quiet raises and the set of entries in /proc/self/fd is the same before and after; this test fails on the pre-change code",
         "A warnings.warn issued in a thread started and joined inside fn emits nothing: no warning recorded by the caller, nothing on fd 1 or 2",
         "quiet_call's docstring states: a closure holds third-party access, value extraction and deliberate raises only (no arithmetic or logic of ours, which belongs outside where a bug aborts the run, #40); every Exception becomes CaseRefused(reason); the BaseException mapping; it swaps process-wide state and is not thread-safe (#2 must be process-based or serialize it)"
@@ -73,7 +73,7 @@
         "A missing tag read as ds.X or ds['X'] still refuses with REASON_MISSING_TAG; every existing REASON_MISSING_TAG test passes",
         "An AttributeError from our own frame injected into masks.classify aborts conv.convert: ConvertAborted, the patient row REASON_INTERNAL; the new propagate tests fail on the pre-change code",
         "The two existing tests that injected KeyError as a stand-in for a refusal raise ValueError instead, with no other change; they pass",
-        "findings.md ## task-03 lists every attribute or method access on a possibly-None pydicom value in the wrapped functions and states the verdict (accepted behaviour: such an access aborts the run)"
+        "findings.md ## task-03 lists every attribute or method access on a possibly-None pydicom value in the wrapped functions and states the verdict (accepted behavior: such an access aborts the run)"
       ]
     },
     {
