@@ -2,6 +2,7 @@ import argparse
 import logging
 import math
 import os
+import signal
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -63,6 +64,7 @@ def spacing_mm(text):
 
 
 def main(argv=None):
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # Slurm's time limit ends a run like Ctrl-C: the report is still written (#348)
     parser = argparse.ArgumentParser(prog='rt_dataprep', description='Turn radiotherapy DICOM exports into ML-ready cases.')
     parser.add_argument('--version', action='version', version=f'%(prog)s {version("rt-dataprep")}')
     commands = parser.add_subparsers(dest='command', required=True)

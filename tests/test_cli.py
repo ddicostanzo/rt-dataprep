@@ -82,6 +82,46 @@ def test_an_unexpected_error_exits_1_and_the_last_stderr_line_is_the_fixed_text(
         assert [(r['outcome'], r['reason']) for r in csv.DictReader(handle)] == [(conv.OUTCOME_REFUSED, conv.REASON_INTERNAL)]
 
 
+# #348: the second patient's build_masks writes a marker and stalls, so a SIGTERM (Slurm's time limit) lands mid-run.
+STALL = """
+import pathlib, runpy, sys, time
+from rt_dataprep import masks
+real, calls, marker = masks.build_masks, [], pathlib.Path(sys.argv[3])
+def stall(*args, **kwargs):
+    calls.append(1)
+    if len(calls) == 2:
+        marker.touch()
+        time.sleep(60)
+    return real(*args, **kwargs)
+masks.build_masks = stall
+sys.argv = ['rt_dataprep', 'convert', sys.argv[1], sys.argv[2], '--workers', '1']
+runpy.run_module('rt_dataprep', run_name='__main__')
+"""
+
+
+def test_a_sigterm_mid_run_still_writes_the_report_of_what_was_done(tmp_path, org):
+    import signal
+    import time
+    make_plan(org / 'SYNTHETICPTB' / 'plan_1', patient='SYNTHETICPTB')
+    out, marker = tmp_path / 'out', tmp_path / 'stalled'
+    proc = subprocess.Popen([sys.executable, '-c', STALL, str(org), str(out), str(marker)], start_new_session=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not marker.exists():
+            assert time.monotonic() < deadline and proc.poll() is None, 'the second patient never started'
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=60)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert proc.returncode != 0
+    with open(out / conv.REPORT_NAME, newline='') as handle:
+        assert [(r['patient'], r['outcome']) for r in csv.DictReader(handle)] == [(PID, conv.OUTCOME_CONVERTED)]
+    assert not (out / 'SYNTHETICPTB').exists()
+
+
 # F2b: the preprocess subcommand. The reshape step pads to 701 x 701 x 433, so these runs shrink new_shape inside the child process
 # by wrapping preprocess() before main imports it (as CRASH patches build_masks); argv comes after -c, so no path is embedded.
 # %s is extra patch code, run before main.
