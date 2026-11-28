@@ -128,7 +128,7 @@
         "tests/test_convert.py": "modify",
         "tests/test_masks.py": "modify"
       },
-      "test_approach": "Behaviour-preserving refactor: restate the tests that call convert_plan or assert it writes series.csv against the new signature; convert() end-to-end outputs (files, series.csv rows, report) are unchanged for every existing tree.",
+      "test_approach": "Behavior-preserving refactor: restate the tests that call convert_plan or assert it writes series.csv against the new signature; convert() end-to-end outputs (files, series.csv rows, report) are unchanged for every existing tree.",
       "criteria": [
         "convert_plan takes the plan folder's own [(path, Dataset)] list (not deduplicated by SOP) and whether any file in it was unreadable, and reads no headers itself; an unreadable flag still refuses the plan with REASON_FILE_UNREADABLE",
         "Headers of every plan_<n>/ and of misc_files/ are read once per patient at patient level; an unreadable file in misc_files/ is ignored and only its count reaches the log",

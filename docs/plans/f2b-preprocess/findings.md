@@ -6,7 +6,7 @@ Summary:
 - New `rt_dataprep preprocess <converted> <out> --legacy-rnt [--legacy-linear-masks]` reads F2a output through
   `series.csv` and writes a separate tree.
 - Steps run on the CT in legacy order: initial resample 1 mm, rescale, final spacing 1.25 mm, crop/pad 701x701x433.
-  The grid follows torchio 1.2.1: `floor` size and centre-preserving origin; crop/pad puts `ceil(d/2)` at the start.
+  The grid follows torchio 1.2.1: `floor` size and center-preserving origin; crop/pad puts `ceil(d/2)` at the start.
 - Dose and masks are resampled once onto the final CT image, with nearest neighbour (uint8) for masks or linear
   (float32) under legacy_linear_masks. Names are prefixed with no ahe.
 - Failure table follows convert: a partial folder per patient, and REASON_ constants.
@@ -42,7 +42,7 @@ Decisions:
 Gotchas:
 - `image + 1024.0` / `/ 4096.0` on a float32 sitk image returns float64. `rescale` uses `sitk.ShiftScale`, which keeps float32
   and is exact (1/4096 is a power of two).
-- ITK treats a point up to half a voxel outside the outermost voxel centres as inside the buffer and clamps to the edge
+- ITK treats a point up to half a voxel outside the outermost voxel centers as inside the buffer and clamps to the edge
   value instead of the default 0. Tests that assert 0 outside a grid must sit more than half a native voxel beyond it.
 - With the 5^3 fixture at 1 mm, new_spacing 1.5 and final 1.25, a direct 1.25 resample gives n = 4, the two-step gives 3;
   `test_ct_steps_run_in_legacy_order` pins that.
@@ -57,7 +57,7 @@ Gotchas:
 ## task-02
 
 Files: `src/rt_dataprep/preprocess.py` (walk, report, plan/patient functions), `src/rt_dataprep/convert.py` (`_crash_site` -> `crash_site`, 2 sites,
-no behaviour change), `tests/test_preprocess.py` (+42 tests).
+no behavior change), `tests/test_preprocess.py` (+42 tests).
 
 Decisions:
 - `preprocess_plan` writes into `partial/plan_<n>`; `preprocess_one` removes that folder on any refusal. `check_rows` runs kind, ct/dose counts,
@@ -71,7 +71,7 @@ Decisions:
 
 Gotchas:
 - `preprocess(..., steps=PreprocessSteps())` needs `# noqa: B008` (frozen dataclass default).
-- A one-voxel NN-emptied fixture needs native 0.5 mm: final centres land on native indices 1.5, 4, 6.5, 9, ..., so index 10 is never nearest.
+- A one-voxel NN-emptied fixture needs native 0.5 mm: final centers land on native indices 1.5, 4, 6.5, 9, ..., so index 10 is never nearest.
 - A final-grid boundary voxel (continuous index exactly -0.5) is inside; tests place cut-offs well past it, one at 4.3 on a 4-voxel axis.
 
 Deferred (not fixed here):
