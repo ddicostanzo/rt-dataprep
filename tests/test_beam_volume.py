@@ -17,18 +17,18 @@ from rt_dataprep.dicom_io import CaseRefused, read_header_core
 
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 ROT90 = (0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)  # image x -> patient +y, image y -> patient -x
-SIZE, STEP = 61, 5.0  # +-150 mm about the isocenter; 5 mm voxels put every centre on a multiple of 5
+SIZE, STEP = 61, 5.0  # +-150 mm about the isocenter; 5 mm voxels put every center on a multiple of 5
 SAD = 400.0
 TOL = 1e-2
 
 
-def ct_image(size=(SIZE, SIZE, SIZE), spacing=(STEP,) * 3, direction=IDENTITY, centre=(0.0, 0.0, 0.0)):
-    """A CT whose centre voxel sits exactly at `centre` (patient mm), whatever the direction matrix."""
+def ct_image(size=(SIZE, SIZE, SIZE), spacing=(STEP,) * 3, direction=IDENTITY, center=(0.0, 0.0, 0.0)):
+    """A CT whose center voxel sits exactly at `center` (patient mm), whatever the direction matrix."""
     image = sitk.Image(list(size), sitk.sitkInt16)
     image.SetSpacing(spacing)
     image.SetDirection(direction)
     half = np.array([s * (n - 1) / 2 for s, n in zip(spacing, size, strict=True)])
-    image.SetOrigin(tuple(np.array(centre) - np.array(direction).reshape(3, 3) @ half))
+    image.SetOrigin(tuple(np.array(center) - np.array(direction).reshape(3, 3) @ half))
     return image
 
 
@@ -224,7 +224,7 @@ def test_a_setup_beam_needs_no_sad_and_adds_nothing(tmp_path):
 
 
 def test_output_is_float32_on_the_ct_geometry(tmp_path):
-    ct = ct_image(size=(21, 21, 17), spacing=(5.0, 4.0, 3.0), direction=ROT90, centre=(7.0, -3.0, 11.0))
+    ct = ct_image(size=(21, 21, 17), spacing=(5.0, 4.0, 3.0), direction=ROT90, center=(7.0, -3.0, 11.0))
     beam = static()
     beam['ControlPointSequence'][0]['IsocenterPosition'] = [7.0, -3.0, 11.0]
     image = volume(tmp_path, beam, ct=ct)

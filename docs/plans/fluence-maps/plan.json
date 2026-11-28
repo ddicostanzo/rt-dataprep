@@ -29,7 +29,7 @@
         "beam_mu refuses with REASON_BEAM_VOLUME a plan whose MLCX leaf boundaries are not strictly increasing",
         "Every pre-existing test in tests/test_beam_volume.py passes with no change to what it asserts, including test_beam_volume_catches_and_quiets_nothing",
         "docs/specs/2026-11-11-beam-volumes.md 'Not modelled' list names non-increasing leaf boundaries",
-        "The slow test's nested arc helper is lifted to a module-level vmat_arc(number, start, step) in tests/test_beam_volume.py, behaviour unchanged"
+        "The slow test's nested arc helper is lifted to a module-level vmat_arc(number, start, step) in tests/test_beam_volume.py, behavior unchanged"
       ]
     },
     {

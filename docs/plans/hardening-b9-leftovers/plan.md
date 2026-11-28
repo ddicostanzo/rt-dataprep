@@ -28,7 +28,7 @@ In `test_read_pooled_waits_for_running_steps_even_when_the_shutdown_join_is_inte
 
 ### T4 — organize: document the second Ctrl-C during the cleanup (#101 item 3, owner chose document only)
 One comment on the `except BaseException` cleanup in `_organize_patient`: a second Ctrl-C during the `rmtree` leaves a partly deleted `.partial`, which the source scan skips and the next run removes before copying.
-- [ ] Comment only; no behaviour change.
+- [ ] Comment only; no behavior change.
 
 ### T5 — torchio comparison covers an exact whole-number size ratio again (#103 item 1)
 In `test_matches_torchio`, use y spacing 1.0 for the axial, flipped-xy and flipped-z cases, and 1.1 only for oblique (#100). Update the comment to say why the oblique case alone differs.

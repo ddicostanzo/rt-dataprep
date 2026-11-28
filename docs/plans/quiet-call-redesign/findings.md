@@ -29,7 +29,7 @@ Baseline at 5977e72: 483 passed, 1 skipped.
   - The methods called after that (strip, lower, isalnum, reshape, sort, pop) are on a str, a numpy array or our own list, never on a tag value that could be None.
   - get(name, []) on a Dataset yields a Sequence (possibly empty) for sequence tags, and the optional-text reader _tag maps None to ''; the empty-sequence index reads (ReferencedStructureSetSequence[0]) raise IndexError, refused as before.
   - Dict reads in our code are guarded (the contours lookup by `in`, the roi_names lookup by the file filter).
-  - Verdict: no attribute or method access on a possibly-None pydicom value found in the wrapped functions. Accepted behaviour stands for any future one: it raises AttributeError from our frame and aborts the run.
+  - Verdict: no attribute or method access on a possibly-None pydicom value found in the wrapped functions. Accepted behavior stands for any future one: it raises AttributeError from our frame and aborts the run.
 - Result: 506 passed, 1 skipped (500 + 6 new); ruff and compileall clean.
 
 ## task-04
@@ -47,4 +47,4 @@ No BLOCKING. WARNING: a failing restore dup2 in the fd-quiet finally leaves fd 2
 No BLOCKING. WARNING: the A9 site regex can't tell the right site from the header-call fallback line (deferred). NOTES: a wrong-VR sequence read as text aborts instead of refusing (accepted in B5); a misspelled keyword in item form still refuses (outside criteria).
 
 ## review-loop-pass-1
-Bug review and spec-axis review (Opus): no plan bug. Both flagged a non-finite DoseGridScaling not being refused (a NaN dose image would be written). Labelled BLOCKING (clinical output, same class as B6) and fixed in `_read_dose`'s extract step, refused as REASON_DOSE_UNREADABLE; tests for NaN and inf were red first. Deferred: task-02's spacing and origin tuples are built inside the quiet build closure (trivial); a frame without a module name in the header-call origin check; CT-side non-finite header values are unchecked (not verified to reach output).
+Bug review and spec-axis review (Opus): no plan bug. Both flagged a non-finite DoseGridScaling not being refused (a NaN dose image would be written). Labeled BLOCKING (clinical output, same class as B6) and fixed in `_read_dose`'s extract step, refused as REASON_DOSE_UNREADABLE; tests for NaN and inf were red first. Deferred: task-02's spacing and origin tuples are built inside the quiet build closure (trivial); a frame without a module name in the header-call origin check; CT-side non-finite header values are unchecked (not verified to reach output).

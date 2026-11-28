@@ -13,11 +13,11 @@ today it flags plans that are fine.
 
 ## Decisions (owner, 2026-11-12)
 1. **Dose `retained` measures the region at or above 1 Gy.** (Superseded by #307: at or above min(1 Gy, 10% of the dose's max).) A dose file's series.json `retained` is the fraction of its
-   native-grid voxels with dose >= 1 Gy whose centres fall inside the final grid (1 Gy is a module constant). Dose is
+   native-grid voxels with dose >= 1 Gy whose centers fall inside the final grid (1 Gy is a module constant). Dose is
    always Gy (convert refuses other `DoseUnits`). A dose with no voxel >= 1 Gy, or that does not cross the final grid, is
    exactly `1.0`, as today for an uncut file. `crosses_final` still decides `cropped` on any nonzero voxel, so a dose cut
    only below 1 Gy counts as cropped yet has `retained` `1.0`. The threshold is applied by thresholding the native dose
-   before the same voxel-centre count `native_retained` does today; mask `retained` is unchanged.
+   before the same voxel-center count `native_retained` does today; mask `retained` is unchanged.
 2. **Body outlines leave the plan-level minimum.** A mask whose series.json `dicom.roi_interpreted_type` is exactly the
    string `EXTERNAL` keeps
    its own per-file `retained` (still volume-based) in series.json, but is left out of:
@@ -29,7 +29,7 @@ today it flags plans that are fine.
    `retained`, and the `cropped` count and report column are unchanged (a cut body still counts as cropped).
    README's `--allow-crop` and manifest sections describe the new meanings.
 
-## Behaviour
+## Behavior
 - Unchanged: which files are cut, refused (a dose/mask emptied by the crop), or written; the series.json key set; the
   manifest key order; non-geometric runs (blank `retained`, no manifest key); beam volumes (no `retained`).
 - Trees preprocessed by v0.3.0 keep their summed-dose values until `preprocess --overwrite` is run again; no marker
@@ -45,7 +45,7 @@ object (all-or-none per series.json) with the mask's `roi_interpreted_type`.
    manifest line's `retained` is 1.0, and the run log counts 0 plans with retained < 0.9.
 4. A cut non-EXTERNAL mask still lowers the manifest `retained` and the log count, as today.
 5. Manifest on a series.json whose EXTERNAL mask has the lowest value omits it from the minimum (old trees).
-6. The threshold is inclusive: a dose whose only nonzero voxel is exactly 1.0 Gy, centred outside the final grid but
+6. The threshold is inclusive: a dose whose only nonzero voxel is exactly 1.0 Gy, centered outside the final grid but
    interpolated into it, gets `retained` `0.0` (with `>` it would be `1.0`). The existing
    `test_a_retained_of_zero_alone_does_not_refuse_when_the_output_still_holds_voxels` is this test, unchanged.
 

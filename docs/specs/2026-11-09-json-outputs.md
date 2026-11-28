@@ -32,7 +32,7 @@ a schema change that the strict readers refuse. The manifest already JSON-encode
 - One JSON object per line, keys in today's COLUMNS order, plus `fov_mask` on every line when any line has it (as the
   column today). Values: `masks` and `series` become their native JSON values (a list; a list of objects) instead of
   JSON-encoded strings; every other value stays the string it is today (`dose` '0'/'1', `ct_size` text, etc.).
-- `write_report`'s dated-copy-then-atomic-replace behaviour is kept for the manifest (a JSONL twin of it, or a format
+- `write_report`'s dated-copy-then-atomic-replace behavior is kept for the manifest (a JSONL twin of it, or a format
   argument); the run reports keep CSV.
 - `split` reads manifest.jsonl (`patient`, `case_dir`); `--external` takes another dataset's manifest.jsonl. Its
   malformed-input refusals (`REASON_COLUMNS`, `REASON_ROWS`) keep their constants and apply to: invalid JSON on a line,
@@ -72,7 +72,7 @@ a schema change that the strict readers refuse. The manifest already JSON-encode
 - series.json key order: SERIES_COLUMNS first, then any other keys in insertion order (PR 2's `dicom`, preprocess's
   `retained`). The reader compares key sets, not order, and every item of one file must have the same key set: exactly
   SERIES_COLUMNS, or SERIES_COLUMNS + `retained` (PR 2 extends this with an optional object-valued `dicom`).
-- `write_report` keeps its behaviour (dated copy written directly, then copied and atomically replaced into the latest
+- `write_report` keeps its behavior (dated copy written directly, then copied and atomically replaced into the latest
   name); the dated copy takes the name's own suffix (`manifest_<stamp>.jsonl`), so reports stay `.csv`.
 - manifest.jsonl lines: `json.dumps` with the default `ensure_ascii=True` (no raw U+2028/U+0085 that `splitlines` would
   split on), written with `newline='\n'`; the reader iterates the file handle. Lines sorted by `case_dir` as today;

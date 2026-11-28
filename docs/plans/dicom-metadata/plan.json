@@ -81,7 +81,7 @@
     "AC1: masks.RoiPlan.applicators and .lines entries become (ROINumber, file, points, ROIName); every unpacking site (masks.py, convert.py) is updated; outputs (files, names, refusals) are unchanged.",
     "AC2: series.py gains registration_reg(ct_frame, series_frame, regs, headers_by_sop) -> (registered, text, reg header or None): the REG that registration() chooses today (first qualifying by SOPInstanceUID), also when its text is ''; None for identity (same frame) and when none qualifies.",
     "AC3: registration() becomes a 2-tuple wrapper over registration_reg with the same results; its existing tests and callers are unchanged.",
-    "AC4: full suite green; no behaviour change in convert output."
+    "AC4: full suite green; no behavior change in convert output."
    ]
   },
   {

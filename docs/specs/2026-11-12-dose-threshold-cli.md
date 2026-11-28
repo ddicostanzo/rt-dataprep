@@ -20,7 +20,7 @@ To use another threshold, a user has to edit the source.
 - Item 1 (`cropped` leaves out EXTERNAL) merged in #331. Item 3 (refuse on dose `retained`) declined: filter downstream.
 - `/dev` auto-merges after one clean review round (owner choice for this run).
 
-## Behaviour
+## Behavior
 
 - `PreprocessSteps` gains `dose_retained_gy: float = DOSE_RETAINED_GY` and `dose_retained_fraction: float = DOSE_RETAINED_FRACTION`.
   The constants stay as the defaults; their comments say so.

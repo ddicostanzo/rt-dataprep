@@ -44,7 +44,7 @@ PASS, no BLOCKING; splits.json byte-identical old vs new on a 37-patient synthet
 
 ## task-03
 
-Files: README.md, examples/README.md, SECURITY.md, project-profile.yml, .gitignore, and module docstrings/comments of src/rt_dataprep/{convert,manifest,preprocess,series,split}.py (text only, no behaviour change).
+Files: README.md, examples/README.md, SECURITY.md, project-profile.yml, .gitignore, and module docstrings/comments of src/rt_dataprep/{convert,manifest,preprocess,series,split}.py (text only, no behavior change).
 
 Decisions:
 - .gitignore adds `manifest*.jsonl` and `series.json`; `series.csv` and `manifest*.csv` stay (v0.1.x trees exist and are PHI).

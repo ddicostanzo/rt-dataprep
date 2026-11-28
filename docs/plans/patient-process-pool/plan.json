@@ -86,7 +86,7 @@
         "tests/test_preprocess.py": "modify",
         "examples/synthetic_workflow.py": "modify"
       },
-      "test_approach": "Existing suite (N=1 through the scheduler) must pass unchanged in behaviour. New tests on synthetic trees of at least 3 patients compare N=1 vs N=2 output file names, data-file bytes and report rows. Abort tests use the internal worker-callable argument with a module-level test function from tests/pool_workers.py that raises for one chosen patient.",
+      "test_approach": "Existing suite (N=1 through the scheduler) must pass unchanged in behavior. New tests on synthetic trees of at least 3 patients compare N=1 vs N=2 output file names, data-file bytes and report rows. Abort tests use the internal worker-callable argument with a module-level test function from tests/pool_workers.py that raises for one chosen patient.",
       "criteria": [
         "convert(..., workers=N) and preprocess(..., workers=N) run one patient per task; preprocess gains a workers keyword defaulting to 1",
         "For a synthetic tree of at least 3 patients, N=2 writes the same file names and byte-identical data files and the same report rows in the same order as N=1",

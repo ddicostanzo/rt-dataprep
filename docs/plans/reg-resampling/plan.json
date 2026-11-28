@@ -38,7 +38,7 @@
         "tests/test_manifest.py": "modify",
         "docs/plans/reg-resampling/findings.md": "modify"
       },
-      "test_approach": "Red-first tests on synthetic converted plan folders with kind=series rows; callers updated to the new return shape with no other behaviour change.",
+      "test_approach": "Red-first tests on synthetic converted plan folders with kind=series rows; callers updated to the new return shape with no other behavior change.",
       "criteria": [
         "check_rows returns (kept, ct, series), where series holds the kind=series rows in input order; preprocess_plan and manifest are updated to the new return shape; no other output changes in this task",
         "A plan whose series row names a missing file is refused with REASON_FILE_MISSING by preprocess and is counted refused by manifest",

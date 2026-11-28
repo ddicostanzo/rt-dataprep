@@ -45,7 +45,7 @@ Append under `## <task-id>`: files changed, decisions, gotchas, and every change
 - Output row: `row | {file renamed, reg_matrix 'identity', frame_of_reference_uid of the CT row}`, after the existing rows; `files` lists them before series.csv. Name: `output_name(file, steps, ct=modality == 'CT')`.
 - `preprocess_plan` now returns `(files, skipped)`; `preprocess_one` passes it to `PreprocessRow.skipped_series` (default 0). The report gains `skipped_series` after `files`; the closing log line ends `; %d registered series skipped`. No per-skip log line (the report carries the count; a log line per skip is deferred).
 - Gotcha: a series row from `series_row()` has `reg_matrix=''`, i.e. it is left out; tests that need a kept series pass `reg_matrix='identity'`.
-- Gotcha: landmark tests for (c) build the matrix so the landmark lands exactly on a final voxel centre (translation = q - R p), so the output maximum is unique whatever the interpolation weights; (a), (b) are axis-aligned, where the nearest voxel per axis is the maximum.
+- Gotcha: landmark tests for (c) build the matrix so the landmark lands exactly on a final voxel center (translation = q - R p), so the output maximum is unique whatever the interpolation weights; (a), (b) are axis-aligned, where the nearest voxel per axis is the maximum.
 - Direction mutant (inverse -> forward matrix in `process_series`, reverted): 5 failed, 159 passed in tests/test_preprocess.py: AC2 (b), (c), AC3, AC4 and AC9 fail; (a) and the identity tests pass, as they must.
 - Red evidence: with the new tests and pin updates in place and src untouched, 21 failed (15 new tests, 6 updated pins), 143 passed.
 - Suite: 752 passed, 4 skipped (baseline 737 + 15 new); ruff clean.

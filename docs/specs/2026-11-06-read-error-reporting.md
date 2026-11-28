@@ -11,7 +11,7 @@ many per-plan refusals.
 The out-of-memory half of #47 already shipped (PR #157). `quiet_call` re-raises a recognized allocation failure as
 `MemoryError`, which stops the run with REASON_INTERNAL. This spec doesn't change that.
 
-## Behaviour
+## Behavior
 
 When SimpleITK fails inside `read_image` or `read_info`, and only then, preprocess reads the same file with plain
 Python in fixed-size chunks to the end, outside `quiet_call`. The result decides how the failure is reported:
@@ -54,7 +54,7 @@ because that is the machine's problem and is handled already.
   therefore fails the whole patient, including its good plans. `read_series` (registered series) only catches CaseRefused, so an OSError now
   reaches the patient instead of leaving that series out. That is intended: a disk error is not a bad series.
 - **manifest.** `manifest.py` imports `read_info` and already catches `(CaseRefused, OSError)` at every call, so its
-  behaviour is unchanged.
+  behavior is unchanged.
 
 ### PHI
 
@@ -77,7 +77,7 @@ SimpleITK.
 - A5. With workers=1, no log line (caplog) and no text in preprocess_report.csv contains the file's path, and the patient
   folder name appears only in the report's existing patient column.
 - A6. The happy path makes no extra reads: when SimpleITK succeeds, the Python check doesn't run (a spy test).
-- A7. manifest's behaviour is unchanged for an unreadable file (its existing tests pass).
+- A7. manifest's behavior is unchanged for an unreadable file (its existing tests pass).
 
 ## Deferred
 

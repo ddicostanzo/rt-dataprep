@@ -514,7 +514,7 @@ def write_rtstruct_rois(path, ct, rois, contour_images=True, sop_uid=None, **met
     any mix of ROIs. `rois` is a list of dicts with number, name, interpreted (the RTROIInterpretedType, default 'ORGAN';
     None writes no observation), algorithm (the ROIGenerationAlgorithm, default 'AUTOMATIC') and kind:
       'box': box=((z0, z1), (y0, y1), (x0, x1)), INCLUSIVE voxel indices; one CLOSED_PLANAR rectangle per slice z0..z1 with
-             its corners at the CENTRES of the extreme voxels, in patient mm (DicomRTTool 6.2 rounds vertices to the nearest
+             its corners at the CENTERS of the extreme voxels, in patient mm (DicomRTTool 6.2 rounds vertices to the nearest
              voxel and fills the vertex voxels, so half-step corners would grow the box by a voxel on the high side and
              this gives exactly the box), each contour carrying a ContourImageSequence to its slice.
       'point': point=(x, y, z) patient mm; a POINT contour.

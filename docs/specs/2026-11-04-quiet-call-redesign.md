@@ -47,7 +47,7 @@ regression, because ITK's error for a truncated slice names no path.
 - **Merge:** /dev may push, open the PR, run one review round, wait for Codex's 👍/review, resolve its threads and
   squash-merge.
 
-## Behaviour
+## Behavior
 
 ### B1. `_read_dose` split (convert.py)
 
@@ -93,7 +93,7 @@ comes from `sys.exc_info()[2]`, as `convert.py`'s patient loop does. A propagate
 message; that is safe only because the abort path formats class name and site and raises `ConvertAborted` unchained,
 so no handler on that path may log the exception itself.
 
-Accepted behaviour: an attribute access on a value pydicom returned as None (an empty tag) raises from our frame and
+Accepted behavior: an attribute access on a value pydicom returned as None (an empty tag) raises from our frame and
 aborts the run. The plan audits the wrapped functions for such accesses and records the result.
 
 ### B6. Dose finiteness
@@ -110,7 +110,7 @@ IOP/IPP/PixelSpacing value refuses with `REASON_DOSE_UNREADABLE`.
   catch it first. On the pre-change code the test fails (the row is `REASON_DOSE_UNREADABLE`).
 - **A2** An RTDOSE whose `ImageOrientationPatient` has 5 values, or whose `PixelSpacing` has 1, refuses the plan with
   `REASON_DOSE_UNREADABLE` (fixture built through `save_as` and read back with `dcmread`). The run continues. This
-  pins behaviour (it also passes on the old code); it is the only test asserting `REASON_DOSE_UNREADABLE`.
+  pins behavior (it also passes on the old code); it is the only test asserting `REASON_DOSE_UNREADABLE`.
 - **A3** All existing tests pass unmodified, in particular every dose-geometry test.
 - **A4** `quiet_call(fn)` where `fn` raises `KeyboardInterrupt('SYNTHETIC_x')` raises `KeyboardInterrupt` with empty
   `args`, no `__context__` and no `__cause__`. `SystemExit('SYNTHETIC_x')` → `SystemExit(1)`; `SystemExit(3)` →
@@ -168,4 +168,4 @@ The NaN dose finiteness fix has no issue; the PR body names it.
 - `_header_call`'s `TypeError`/`ValueError`/`IndexError` from our own logic still refuse; the INFO site log is the
   diagnostic. An extract-then-decide rewrite of the header steps waits for a real masked bug.
 - A pre-existing worker thread's warnings under 3.14 context-aware warnings (A6 covers threads started inside `fn`).
-- CI on Python 3.14 or free-threaded builds (A6 pins today's behaviour only).
+- CI on Python 3.14 or free-threaded builds (A6 pins today's behavior only).

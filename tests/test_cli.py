@@ -760,27 +760,27 @@ def test_convert_logs_one_progress_line_per_patient(tmp_path, caplog):
     assert [m for m in caplog.messages if 'patients done' in m] == ['convert: 1 of 2 patients done', 'convert: 2 of 2 patients done']
 
 
-# ---- centred reshape (#372) task-01: --reshape-centre and --reshape-roi ----
+# ---- centered reshape (#372) task-01: --reshape-center and --reshape-roi ----
 
 @pytest.mark.parametrize('argv, fields', [
-    (['--reshape', '--reshape-centre', 'isocenter'], dict(reshape_centre='isocenter')),
-    (['--reshape', '--reshape-centre', 'dwells'], dict(reshape_centre='dwells')),
-    (['--reshape', '--reshape-centre', 'dose'], dict(reshape_centre='dose')),
-    (['--reshape', '--reshape-centre', 'image'], dict(reshape_centre='image')),
-    (['--reshape', '--reshape-centre', 'roi', '--reshape-roi', 'PTV', 'ptv_2'], dict(reshape_centre='roi', reshape_roi=('PTV', 'ptv_2'))),
+    (['--reshape', '--reshape-center', 'isocenter'], dict(reshape_center='isocenter')),
+    (['--reshape', '--reshape-center', 'dwells'], dict(reshape_center='dwells')),
+    (['--reshape', '--reshape-center', 'dose'], dict(reshape_center='dose')),
+    (['--reshape', '--reshape-center', 'image'], dict(reshape_center='image')),
+    (['--reshape', '--reshape-center', 'roi', '--reshape-roi', 'PTV', 'ptv_2'], dict(reshape_center='roi', reshape_roi=('PTV', 'ptv_2'))),
 ])
-def test_reshape_centre_and_roi_set_their_fields_with_the_roi_names_as_a_tuple_in_order(argv, fields, monkeypatch):
+def test_reshape_center_and_roi_set_their_fields_with_the_roi_names_as_a_tuple_in_order(argv, fields, monkeypatch):
     assert steps_from(argv, monkeypatch) == pre.PreprocessSteps(reshape=True, **fields)
-    assert steps_from(['--reshape'], monkeypatch).reshape_centre == 'image'
+    assert steps_from(['--reshape'], monkeypatch).reshape_center == 'image'
 
 
 @pytest.mark.parametrize('argv', [
-    ['--reshape', '--reshape-centre', 'middle'],
-    ['--reshape-centre', 'isocenter'], ['--rescale', '--reshape-centre', 'dwells'], ['--rescale', '--reshape-centre', 'roi', '--reshape-roi', 'PTV'],
-    ['--reshape', '--reshape-roi', 'PTV'], ['--reshape', '--reshape-centre', 'isocenter', '--reshape-roi', 'PTV'], ['--reshape', '--reshape-centre', 'image', '--reshape-roi', 'PTV'],
-    ['--reshape', '--reshape-centre', 'roi'],
+    ['--reshape', '--reshape-center', 'middle'],
+    ['--reshape-center', 'isocenter'], ['--rescale', '--reshape-center', 'dwells'], ['--rescale', '--reshape-center', 'roi', '--reshape-roi', 'PTV'],
+    ['--reshape', '--reshape-roi', 'PTV'], ['--reshape', '--reshape-center', 'isocenter', '--reshape-roi', 'PTV'], ['--reshape', '--reshape-center', 'image', '--reshape-roi', 'PTV'],
+    ['--reshape', '--reshape-center', 'roi'],
 ])
-def test_reshape_centre_usage_errors_exit_2_before_any_work(argv, monkeypatch, capsys):
+def test_reshape_center_usage_errors_exit_2_before_any_work(argv, monkeypatch, capsys):
     seen = []
     monkeypatch.setattr(cli, 'preprocess', lambda *args, **kwargs: seen.append(args))
     with pytest.raises(SystemExit) as exc:
@@ -788,36 +788,36 @@ def test_reshape_centre_usage_errors_exit_2_before_any_work(argv, monkeypatch, c
     assert exc.value.code == 2 and seen == [] and 'usage:' in capsys.readouterr().err
 
 
-def test_a_reshape_centre_refusal_from_preprocess_is_a_known_exit_1_with_its_fixed_text(monkeypatch, capsys):
+def test_a_reshape_center_refusal_from_preprocess_is_a_known_exit_1_with_its_fixed_text(monkeypatch, capsys):
     def refuse(*args, **kwargs):
-        raise ValueError(pre.REASON_RESHAPE_CENTRE)
+        raise ValueError(pre.REASON_RESHAPE_CENTER)
     monkeypatch.setattr(cli, 'preprocess', refuse)
     with pytest.raises(SystemExit) as exc:
         cli.main(['preprocess', 'a', 'b', '--reshape'])
-    assert exc.value.code == 1 and capsys.readouterr().err == f'rt_dataprep: {pre.REASON_RESHAPE_CENTRE}\n'
+    assert exc.value.code == 1 and capsys.readouterr().err == f'rt_dataprep: {pre.REASON_RESHAPE_CENTER}\n'
 
 
-def test_preprocess_help_lists_the_reshape_centre_modes():
+def test_preprocess_help_lists_the_reshape_center_modes():
     result = subprocess.run([sys.executable, '-m', 'rt_dataprep', 'preprocess', '--help'], capture_output=True, text=True)
     text = ' '.join(result.stdout.split())
-    entry = ' '.join(next(e for e in re.split(r'\n  (?=-)', result.stdout) if e.startswith('--reshape-centre ')).split())
+    entry = ' '.join(next(e for e in re.split(r'\n  (?=-)', result.stdout) if e.startswith('--reshape-center ')).split())
     assert result.returncode == 0 and '--reshape-roi NAME' in text
     assert all(mode in entry for mode in ('image', 'isocenter', 'dwells', 'roi', 'dose')) and '{image,isocenter,dwells,roi,dose}' in entry
 
 
-def test_an_isocenter_run_on_a_plan_without_a_plan_table_reports_it_refused_with_no_centre(tmp_path, converted):
+def test_an_isocenter_run_on_a_plan_without_a_plan_table_reports_it_refused_with_no_center(tmp_path, converted):
     out = tmp_path / 'out'
-    result = run_pre(converted, out, '--reshape', '--reshape-centre', 'isocenter')
+    result = run_pre(converted, out, '--reshape', '--reshape-center', 'isocenter')
     assert result.returncode == 0 and str(tmp_path) not in result.stderr
-    assert [(r['outcome'], r['reason']) for r in report_rows(out)] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE)]
+    assert [(r['outcome'], r['reason']) for r in report_rows(out)] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER)]
     assert not (out / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
-def test_a_roi_run_centres_the_output_on_the_named_mask(tmp_path):
-    from test_preprocess import BLOCK, CENTRED_SHAPE, MARKER, centred_plan
+def test_a_roi_run_centers_the_output_on_the_named_mask(tmp_path):
+    from test_preprocess import BLOCK, CENTERED_SHAPE, MARKER, centered_plan
     root, out = tmp_path / 'converted', tmp_path / 'out'
-    centred_plan(tmp_path, root, masks={'PTV': BLOCK})
-    result = subprocess.run([sys.executable, '-c', PRE_RUN % (CENTRED_SHAPE, ''), str(root), str(out), '--reshape', '--allow-crop', '--reshape-centre', 'roi', '--reshape-roi', 'ptv_missing', 'PTV'], capture_output=True, text=True)
+    centered_plan(tmp_path, root, masks={'PTV': BLOCK})
+    result = subprocess.run([sys.executable, '-c', PRE_RUN % (CENTERED_SHAPE, ''), str(root), str(out), '--reshape', '--allow-crop', '--reshape-center', 'roi', '--reshape-roi', 'ptv_missing', 'PTV'], capture_output=True, text=True)
     assert result.returncode == 0 and str(tmp_path) not in result.stderr
     assert [(r['outcome'], r['reason']) for r in report_rows(out)] == [(pre.OUTCOME_PREPROCESSED, '')]
     array = sitk.GetArrayFromImage(sitk.ReadImage(str(out / 'SYNTHETICPTA' / 'plan_1' / pre.output_name(conv.CT_NAME, pre.PreprocessSteps(reshape=True), ct=True, image=True))))

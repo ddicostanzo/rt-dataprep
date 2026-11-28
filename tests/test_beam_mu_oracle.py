@@ -158,7 +158,7 @@ def test_ac1_anisotropic_spacing(tmp_path, spacing):
 
 
 @NO_WARNINGS
-def test_ac1_off_centre_isocenter(tmp_path):
+def test_ac1_off_center_isocenter(tmp_path):
     check(tmp_path, with_isocenter(base(gantry=45, coll=10), (20.0, -35.0, 40.0)))
 
 
@@ -208,7 +208,7 @@ def test_ac1_mlc_with_no_jaws(tmp_path, gantry):  # aperture() models an MLC alo
 @NO_WARNINGS
 @pytest.mark.parametrize('gantry', [0, 90, 270])
 @pytest.mark.parametrize('mlc', [False, True])
-def test_ac1_jaws_on_voxel_centres(tmp_path, gantry, mlc):  # 5 mm grid: jaws on multiples of 5 sit on voxel centres
+def test_ac1_jaws_on_voxel_centers(tmp_path, gantry, mlc):  # 5 mm grid: jaws on multiples of 5 sit on voxel centers
     jaws = (-40.0, 45.0, -30.0, 35.0)
     check(tmp_path, mlc_beam(gantry=gantry, jaws=jaws) if mlc else base(gantry=gantry, jaws=jaws))
 
@@ -303,7 +303,7 @@ def test_ac1_non_finite_values_refuse_or_match(tmp_path, mutate):  # runs with w
 
 def test_ac1_ct_origin_beyond_5000_mm_in_beam_coordinates(tmp_path):
     beam = base(jaws=(-10000.0, 10000.0, -10000.0, 10000.0))
-    plan, rows, ct = _rows_case(tmp_path, lambda rows: None, beam, ct_image(centre=(6000.0, 0.0, 0.0)))
+    plan, rows, ct = _rows_case(tmp_path, lambda rows: None, beam, ct_image(center=(6000.0, 0.0, 0.0)))
     assert_identical(plan, rows, ct, 'HFS', lit=False, fallback=True)
 
 

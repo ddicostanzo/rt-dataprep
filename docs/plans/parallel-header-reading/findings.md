@@ -71,7 +71,7 @@ the shutdown join restores the quiet state while workers still read. NOTEs for t
 
 ## review-group-2
 
-No blocking findings; all task-02/03 criteria met; workers=1 behaviour unchanged; full suite 564 passed, 1 skipped.
+No blocking findings; all task-02/03 criteria met; workers=1 behavior unchanged; full suite 564 passed, 1 skipped.
 Correction to the task-02 section: after 36a3e45 the organize timing test expects 7 walked files (6 DICOM + 1 text).
 Deferred (file as hardening at the review round):
 - W1: no convert test patches dicom_io.read_header_core, so a from-import there would pass every test.
