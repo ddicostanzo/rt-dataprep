@@ -628,7 +628,7 @@ def main():
     workspace = Path('/secure/project')
     organize(workspace / 'export', workspace / 'organized', workers=4)
     conversion = convert(workspace / 'organized', workspace / 'converted', workers=4)
-    steps = PreprocessSteps(resample=True, rescale=True, harmonize_spacing=True, reshape=True, new_shape=(320, 320, 256))
+    steps = PreprocessSteps(initial_resample=True, rescale=True, final_resample=True, reshape=True, new_shape=(320, 320, 256))
     prep = preprocess(workspace / 'converted', workspace / 'preprocessed', steps, workers=4)
     written, refused = manifest(workspace / 'preprocessed')
     cohorts = split(workspace / 'preprocessed' / 'manifest.jsonl', test_size=0.2, val_size=0.2, seed=42)
@@ -674,11 +674,11 @@ their output prefix:
 
 | `PreprocessSteps` field | CLI flag | Default |
 | --- | --- | --- |
-| `resample` | `--initial-resample` | `False` |
+| `initial_resample` | `--initial-resample` | `False` |
 | `hu_window` | `--hu-window LO HI` | `None` |
 | `rescale` | `--rescale` | `False` |
 | `ahe` | `--ahe` | `False` |
-| `harmonize_spacing` | `--resample` | `False` |
+| `final_resample` | `--resample` | `False` |
 | `reshape` | `--reshape` | `False` |
 | `reshape_center` | `--reshape-center` | `'image'` (or `'isocenter'`, `'dwells'`, `'roi'`, `'dose'`) |
 | `reshape_roi` | `--reshape-roi` | `()` (ROI names tried in order, for `'roi'`) |

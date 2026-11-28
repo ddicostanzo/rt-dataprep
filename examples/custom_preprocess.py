@@ -39,7 +39,7 @@ def main():
         parser.error('output must be outside the converted input tree')
     if not args.converted.is_dir():
         parser.error('the converted input must be an existing directory')
-    steps = PreprocessSteps(resample=True, rescale=True, harmonize_spacing=True, reshape=True,
+    steps = PreprocessSteps(initial_resample=True, rescale=True, final_resample=True, reshape=True,
                             new_spacing=(1, 1, 1), final_spacing=tuple(args.spacing), new_shape=tuple(args.shape),
                             series_fov_mask=args.series_fov_mask, ahe=args.ahe)
     logging.basicConfig(level=logging.INFO, format='%(message)s')
