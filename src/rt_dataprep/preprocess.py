@@ -3,7 +3,7 @@ Preprocessing of a converted tree, one opt-in step flag per step (spec: f2b-prep
 
 The CT runs initial resample -> hu_window clip -> rescale -> ahe -> final spacing -> reshape, each resample linear with default value 0. The ahe step
 (opt-in) min-max scales the volume in float32 to [0, 1] and equalizes it with skimage's CLAHE (default kernel, 128 bins, clip 0.05). The grid
-and the crop/pad follow torchio 1.2.1 (floor size, centre-preserving origin, ceil(d/2) at the start of the axis). The final
+and the crop/pad follow torchio 1.2.1 (floor size, center-preserving origin, ceil(d/2) at the start of the axis). The final
 CT image is the one reference grid: dose and masks are each resampled once onto it. Direction is never re-derived.
 Every compute call in the three process_* entry points runs inside dicom_io.quiet_call; a failure is one fixed REASON_.
 
@@ -78,9 +78,9 @@ REASON_DOSE_RETAINED_LIMIT = 'dose retained threshold must be finite: the Gy flo
 REASON_IO_ERROR = 'file system error while reading or writing; nothing kept for this patient'
 REASON_FILE_UNREADABLE = 'an input NIfTI file is unreadable'
 REASON_INTERNAL = 'an unexpected error stopped the preprocessing; the report lists what was finished'
-REASON_RESHAPE_CENTRE = 'the reshape centre must be image, isocenter, dwells, roi or dose; anything but image needs reshape, roi needs reshape_roi names, and names need roi'
-REASON_NO_CENTRE = 'no reshape centre: the table, mask or dose the centre mode needs is missing, unreadable or empty, or the reshape range misses the image'
-RESHAPE_CENTRES = ('image', 'isocenter', 'dwells', 'roi', 'dose')
+REASON_RESHAPE_CENTER = 'the reshape center must be image, isocenter, dwells, roi or dose; anything but image needs reshape, roi needs reshape_roi names, and names need roi'
+REASON_NO_CENTER = 'no reshape center: the table, mask or dose the center mode needs is missing, corrupt or empty, or the reshape range misses the image'
+RESHAPE_CENTERS = ('image', 'isocenter', 'dwells', 'roi', 'dose')
 
 
 @dataclass(frozen=True)
@@ -89,9 +89,9 @@ class PreprocessSteps:
     hu_window: tuple | None = None  # CT only: (LO, HI) HU, a clamp to [LO, HI] before rescale; a step of its own (huwindow_)
     rescale: bool = False  # CT only: (HU + 1024) / 4096
     harmonize_spacing: bool = False  # final resample to final_spacing, linear
-    reshape: bool = False  # crop/pad to new_shape, centred on the image or on reshape_centre
-    reshape_centre: str = 'image'  # one of RESHAPE_CENTRES: where the reshape centres, a plan folder's own point; study folders always use the image centre
-    reshape_roi: tuple = ()  # ROI names tried in order, for reshape_centre 'roi'
+    reshape: bool = False  # crop/pad to new_shape, centered on the image or on reshape_center
+    reshape_center: str = 'image'  # one of RESHAPE_CENTERS: where the reshape centers, a plan folder's own point; study folders always use the image center
+    reshape_roi: tuple = ()  # ROI names tried in order, for reshape_center 'roi'
     ahe: bool = False  # CLAHE of every image volume: float32 min-max to [0, 1], then skimage equalize_adapthist
     ahe_kernel_mm: tuple | None = None  # optional physical window, x/y/z mm; None keeps skimage's voxel default
     ahe_bins: int = 128
@@ -158,8 +158,8 @@ def reference_grid(image, spacing):
     new_spacing = np.array(spacing, float)
     size = resampled_size(old_size, old_spacing, new_spacing)
     direction = np.array(image.GetDirection()).reshape(3, 3)
-    centre = np.array(image.GetOrigin()) + direction @ ((old_size - 1) * old_spacing / 2)
-    origin = centre - direction @ ((size - 1) / 2 * new_spacing)
+    center = np.array(image.GetOrigin()) + direction @ ((old_size - 1) * old_spacing / 2)
+    origin = center - direction @ ((size - 1) / 2 * new_spacing)
     return [int(n) for n in size], tuple(float(v) for v in origin), tuple(float(v) for v in new_spacing), image.GetDirection()
 
 
@@ -256,10 +256,10 @@ def crop_or_pad(image, shape, pad_value):
     return image
 
 
-def crop_or_pad_at(image, shape, pad_value, centre):
-    """`image` cropped or padded with `pad_value` to `shape` (x, y, z) so that voxel `centre` lands at output index N // 2 per axis: the output takes voxels centre - N // 2 to centre - N // 2 + N - 1, padding where that runs past the image."""
+def crop_or_pad_at(image, shape, pad_value, center):
+    """`image` cropped or padded with `pad_value` to `shape` (x, y, z) so that voxel `center` lands at output index N // 2 per axis: the output takes voxels center - N // 2 to center - N // 2 + N - 1, padding where that runs past the image."""
     size, shape = np.array(image.GetSize()), np.array(shape)
-    start = np.array(centre) - shape // 2
+    start = np.array(center) - shape // 2
     end = start + shape
     crop_start, crop_end = np.maximum(start, 0), np.maximum(size - end, 0)
     pad_start, pad_end = np.maximum(-start, 0), np.maximum(end - size, 0)
@@ -270,8 +270,8 @@ def crop_or_pad_at(image, shape, pad_value, centre):
     return image
 
 
-def process_ct(ct, steps, centre=None):
-    """The CT through the steps that are on, in legacy order. The result is the reference grid for dose and masks. `centre` (reshape_centre_voxel) places the reshape; None centres it on the image."""
+def process_ct(ct, steps, center=None):
+    """The CT through the steps that are on, in legacy order. The result is the reference grid for dose and masks. `center` (reshape_center_voxel) places the reshape; None centers it on the image."""
     if steps.ahe:
         check_ahe_options(*ahe_options(steps))
         if not finite_voxels(ct):
@@ -290,7 +290,7 @@ def process_ct(ct, steps, centre=None):
             image = resample_to(image, steps.final_spacing)
         if steps.reshape:
             pad_value = minimum(image)  # the pad value is the minimum of the CT entering reshape
-            image = crop_or_pad(image, steps.new_shape, pad_value) if centre is None else crop_or_pad_at(image, steps.new_shape, pad_value, centre)
+            image = crop_or_pad(image, steps.new_shape, pad_value) if center is None else crop_or_pad_at(image, steps.new_shape, pad_value, center)
         return image
     return quiet_call(run, REASON_INTERNAL)
 
@@ -368,8 +368,8 @@ def covers_ct(native, final_ct, matrix):
     return quiet_call(run, REASON_INTERNAL)
 
 
-def image_fov_mask(info, steps, centre=None):
-    """Native support through each geometric step, nearest-neighbour with zero padding; independent of intensity. `centre` places the reshape as in process_ct."""
+def image_fov_mask(info, steps, center=None):
+    """Native support through each geometric step, nearest-neighbour with zero padding; independent of intensity. `center` places the reshape as in process_ct."""
     def run():
         size, origin, spacing, direction = info
         mask = sitk.Image(size, sitk.sitkUInt8) + 1
@@ -382,7 +382,7 @@ def image_fov_mask(info, steps, centre=None):
                 mask = sitk.Resample(mask, new_size, sitk.Transform(), sitk.sitkNearestNeighbor,
                                      new_origin, new_spacing, new_direction, 0, sitk.sitkUInt8)
         if steps.reshape:
-            mask = crop_or_pad(mask, steps.new_shape, 0) if centre is None else crop_or_pad_at(mask, steps.new_shape, 0, centre)
+            mask = crop_or_pad(mask, steps.new_shape, 0) if center is None else crop_or_pad_at(mask, steps.new_shape, 0, center)
         return mask
     return quiet_call(run, REASON_INTERNAL)
 
@@ -449,9 +449,9 @@ def preprocess(converted_root, out_root, steps=PreprocessSteps(), *, workers=1, 
         raise ValueError(REASON_OUTSIDE_INPUT)
     if overwrite and converted_root.resolve().is_relative_to(out_root.resolve()):  # a replaced patient folder could hold the input
         raise ValueError(dicom_io.REASON_INPUT_INSIDE_OUTPUT)
-    if (steps.reshape_centre not in RESHAPE_CENTRES or (steps.reshape_centre != 'image' and not steps.reshape)
-            or (steps.reshape_centre == 'roi') != bool(steps.reshape_roi)):
-        raise ValueError(REASON_RESHAPE_CENTRE)
+    if (steps.reshape_center not in RESHAPE_CENTERS or (steps.reshape_center != 'image' and not steps.reshape)
+            or (steps.reshape_center == 'roi') != bool(steps.reshape_roi)):
+        raise ValueError(REASON_RESHAPE_CENTER)
     if not (steps.resample or steps.rescale or steps.hu_window or steps.harmonize_spacing or steps.reshape or steps.ahe):
         raise ValueError(REASON_NO_STEPS)
     if steps.allow_crop and not (steps.resample or steps.harmonize_spacing or steps.reshape):
@@ -767,7 +767,7 @@ def has_voxels(image):
 
 
 def crosses_final(native, final):
-    """True when a nonzero voxel centre of `native` falls outside final's buffer, continuous index outside [-0.5, n-0.5)."""
+    """True when a nonzero voxel center of `native` falls outside final's buffer, continuous index outside [-0.5, n-0.5)."""
     values = sitk.GetArrayViewFromImage(native)
     nonzero = values != 0
     if not nonzero.any():
@@ -782,7 +782,7 @@ def crosses_final(native, final):
 
 
 def check_crop(native, final):
-    """Refuse (REASON_CROP) when a nonzero voxel centre of `native` falls outside final's buffer (crosses_final)."""
+    """Refuse (REASON_CROP) when a nonzero voxel center of `native` falls outside final's buffer (crosses_final)."""
     if crosses_final(native, final):
         raise CaseRefused(REASON_CROP)
 
@@ -806,7 +806,7 @@ def dose_region(values, gy=DOSE_RETAINED_GY, fraction=DOSE_RETAINED_FRACTION):
 
 
 def native_retained(native, final, region=None):
-    """The part of `native` (summed values, float64; a 0/1 image gives a voxel fraction) whose voxel centres fall inside final's buffer, over the whole; 1.0 for an empty image.
+    """The part of `native` (summed values, float64; a 0/1 image gives a voxel fraction) whose voxel centers fall inside final's buffer, over the whole; 1.0 for an empty image.
     `region` (dose_region) maps the voxel array to the bool array that is summed instead, inside the same quiet_call.
     Same direction as the CT, so each native axis maps increasingly onto one final axis: bisect the first and last in-grid index per axis."""
     def run():
@@ -816,14 +816,14 @@ def native_retained(native, final, region=None):
         total = values.sum(dtype=np.float64)
         if not total:
             return 1.0
-        def centre(axis, k):  # continuous final index along `axis` of native index k (the other axes at 0)
+        def center(axis, k):  # continuous final index along `axis` of native index k (the other axes at 0)
             index = [0, 0, 0]
             index[axis] = k
             return final.TransformPhysicalPointToContinuousIndex(native.TransformIndexToPhysicalPoint(index))[axis]
         bounds = []
         for axis, (n, length) in enumerate(zip(final.GetSize(), native.GetSize(), strict=True)):
-            start = bisect.bisect_left(range(length), True, key=lambda k: centre(axis, k) >= -0.5)
-            stop = bisect.bisect_left(range(length), True, key=lambda k: centre(axis, k) >= n - 0.5)
+            start = bisect.bisect_left(range(length), True, key=lambda k: center(axis, k) >= -0.5)
+            stop = bisect.bisect_left(range(length), True, key=lambda k: center(axis, k) >= n - 0.5)
             bounds.append(slice(start, stop))
         inside = values[bounds[2], bounds[1], bounds[0]]  # array axes z, y, x
         return float(inside.sum(dtype=np.float64) / total)
@@ -858,7 +858,7 @@ def index_plan_table(source, path, final, schema=plan_table.SCHEMA, prefix='isoc
 
 
 def table_points(plan_dir, kept, mode):
-    """The (n, 3) float64 physical points a plan folder's tables give the `mode` centre: the distinct isocentres of its plan and ion_plan tables (pooled), or the position of every dwell with dwell_weight > 0. None when a table is unreadable or not its schema; no rows is an empty array."""
+    """The (n, 3) float64 physical points a plan folder's tables give the `mode` center: the distinct isocenters of its plan and ion_plan tables (pooled), or the position of every dwell with dwell_weight > 0. None when a table is unreadable or not its schema; no rows is an empty array."""
     kinds = ('plan', 'ion_plan') if mode == 'isocenter' else ('dwell',)
     points = []
     for row in (r for r in kept if r['kind'] in kinds):
@@ -871,7 +871,7 @@ def table_points(plan_dir, kept, mode):
     if not points:
         return None
     points = np.concatenate(points)
-    return np.unique(points, axis=0) if mode == 'isocenter' else points  # a plan repeats its isocentre on every control point
+    return np.unique(points, axis=0) if mode == 'isocenter' else points  # a plan repeats its isocenter on every control point
 
 
 def roi_row(kept, names):
@@ -898,9 +898,9 @@ def weighted_centroid(image, weighted):
     return np.array(quiet_call(lambda: image.TransformContinuousIndexToPhysicalPoint(index), REASON_INTERNAL))
 
 
-def centre_point(plan_dir, kept, steps):
-    """The physical (x, y, z) point of the folder's `steps.reshape_centre`: the mean of its table points, or the centroid of the matched mask or of the dose. None when no table, mask or dose gives one. An unreadable mask or dose raises CaseRefused(REASON_FILE_UNREADABLE) from read_image."""
-    mode = steps.reshape_centre
+def center_point(plan_dir, kept, steps):
+    """The physical (x, y, z) point of the folder's `steps.reshape_center`: the mean of its table points, or the centroid of the matched mask or of the dose. None when no table, mask or dose gives one. An unreadable mask or dose raises CaseRefused(REASON_FILE_UNREADABLE) from read_image."""
+    mode = steps.reshape_center
     if mode in ('roi', 'dose'):
         row = roi_row(kept, steps.reshape_roi) if mode == 'roi' else next((r for r in kept if r['kind'] == 'dose'), None)
         return None if row is None else weighted_centroid(read_image(plan_dir / row['file']), mode == 'dose')
@@ -908,9 +908,9 @@ def centre_point(plan_dir, kept, steps):
     return None if points is None or not len(points) else points.mean(axis=0)
 
 
-def reshape_centre_voxel(plan_dir, kept, info, steps):
-    """Voxel c, (x, y, z), of the grid entering reshape that is nearest the folder's `steps.reshape_centre` point (centre_point): floor(x + 0.5) of its continuous index. None when there is no usable centre: no table, rows, mask or dose, a point that is not finite, or a reshape range (c - N // 2 to c - N // 2 + N - 1) that misses the image on an axis. `info` is the CT's read_info."""
-    point = centre_point(plan_dir, kept, steps)
+def reshape_center_voxel(plan_dir, kept, info, steps):
+    """Voxel c, (x, y, z), of the grid entering reshape that is nearest the folder's `steps.reshape_center` point (center_point): floor(x + 0.5) of its continuous index. None when there is no usable center: no table, rows, mask or dose, a point that is not finite, or a reshape range (c - N // 2 to c - N // 2 + N - 1) that misses the image on an axis. `info` is the CT's read_info."""
+    point = center_point(plan_dir, kept, steps)
     if point is None or not np.isfinite(point).all():  # a NaN or an inf in any row makes the mean so
         return None
     size, origin, spacing, direction = entering_reshape_grid(info, steps)
@@ -942,11 +942,11 @@ def preprocess_plan(plan_dir, out_dir, steps):
     kept, ct, series = check_rows(plan_dir)
     if too_small(ct, steps):
         raise CaseRefused(REASON_TOO_SMALL)
-    centre = None
-    if steps.reshape and steps.reshape_centre != 'image':
-        centre = reshape_centre_voxel(plan_dir, kept, ct, steps)
-        if centre is None:  # raised here, outside quiet_call: a plan with no centre is refused alone and never becomes REASON_INTERNAL
-            raise CaseRefused(REASON_NO_CENTRE)
+    center = None
+    if steps.reshape and steps.reshape_center != 'image':
+        center = reshape_center_voxel(plan_dir, kept, ct, steps)
+        if center is None:  # raised here, outside quiet_call: a plan with no center is refused alone and never becomes REASON_INTERNAL
+            raise CaseRefused(REASON_NO_CENTER)
     geometric = steps.resample or steps.harmonize_spacing or steps.reshape
     out_dir.mkdir()
     files, series_rows, cropped = [], [], 0
@@ -955,7 +955,7 @@ def preprocess_plan(plan_dir, out_dir, steps):
         cell = ''  # series.json `retained`: only a dose or mask of a geometric run
         name = row['file'] if kind in ('applicator', 'line', 'plan', 'fluence', 'ion_plan', 'dwell') else output_name(row['file'], steps, ct=kind == 'ct', image=kind == 'ct')
         if kind == 'ct':
-            final = process_ct(read_image(source), steps, centre)
+            final = process_ct(read_image(source), steps, center)
             conv.write_atomic(final, out_dir / name)
         elif kind in ('plan', 'ion_plan', 'dwell') and geometric:  # isocenter_i/j/k (position_i/j/k of a dwell) always index the CT of the folder
             schema, prefix = PLAN_TABLES[kind]
@@ -988,7 +988,7 @@ def preprocess_plan(plan_dir, out_dir, steps):
         files.append(name)
         if kind == 'ct' and steps.series_fov_mask:
             mask_name = f'fovmask_{name}'
-            conv.write_atomic(image_fov_mask(ct, steps, centre), out_dir / mask_name)
+            conv.write_atomic(image_fov_mask(ct, steps, center), out_dir / mask_name)
             files.append(mask_name)
         series_rows.append(row | {'file': name, 'retained': cell})
     skipped = 0

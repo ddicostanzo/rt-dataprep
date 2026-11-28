@@ -4,7 +4,7 @@
 - Branch: `feat/beam-mu-perf`
 - Status: REVIEWED
 - Builds on: `docs/specs/2026-11-11-beam-volumes.md` (geometry, "not modelled" list, AC14). Nothing in that spec's
-  behaviour changes.
+  behavior changes.
 
 ## Background
 - #289 came out of the #286 review and was parked until a real cohort run proved slow. The owner is taking it now to
@@ -31,7 +31,7 @@ case costs about 5.5 min per worker, and the cohort run multiplies that by every
   tested runs exactly today's float32 operation sequence: `_axis` (`f(t) + f(a0)*x`, then `+ f(a1)*y`, then
   `+ f(a2)*z`), `depth = sad - b_z`, `scale = np.divide(sad, depth, ..., where=depth > 0)`, `u`/`v = axis * scale`,
   the inclusive jaw comparisons, and the leaf lookup as in `_add` today. Each voxel receives its weight additions in
-  float32, one per lit point, in point order. Nobody "optimises" those expressions. Interior voxels (Design 1) skip the
+  float32, one per lit point, in point order. Nobody "optimizes" those expressions. Interior voxels (Design 1) skip the
   test but receive the identical float32 add.
 - **No try/except and no quieting** anywhere in `beam_volume.py` (`test_beam_volume_catches_and_quiets_nothing`
   AST-scans it). The fallback is a geometric check, not an exception path.
@@ -41,8 +41,8 @@ case costs about 5.5 min per worker, and the cohort run multiplies that by every
   float32 output on the CT geometry. No new dependency (numpy and SimpleITK only).
 
 ## Premises (confirmed by owner)
-- The output stays bit-identical, so there is no clinical behaviour change and no change to the safety class.
-- Refusal behaviour is untouched; ideas 2 and 3 are dropped, idea 4 is already done.
+- The output stays bit-identical, so there is no clinical behavior change and no change to the safety class.
+- Refusal behavior is untouched; ideas 2 and 3 are dropped, idea 4 is already done.
 - The AC14 synthetic case stands in for real VMAT throughput.
 
 ## Approaches considered
@@ -106,8 +106,8 @@ case costs about 5.5 min per worker, and the cohort run multiplies that by every
 1. **Bit-identity oracle.** For a geometry matrix, `np.array_equal(new, reference)` holds, where `reference` is the
    frozen copy run on the same `_points` output. The matrix covers gantry {0, 45, 90, 180, 270, 315}, collimator
    {0, 30, 90}, couch {0, 90, 270}, all four patient positions, identity, ROT90 and an oblique CT direction matrix,
-   anisotropic spacing, an off-centre isocenter, asymmetric jaws, MLC with closed, open and partly open pairs, jaw-only
-   beams, an MLC with no Y jaw, an MLC with no X jaw, and field edges landing exactly on voxel centres (5 mm grid, jaws on multiples of 5),
+   anisotropic spacing, an off-center isocenter, asymmetric jaws, MLC with closed, open and partly open pairs, jaw-only
+   beams, an MLC with no Y jaw, an MLC with no X jaw, and field edges landing exactly on voxel centers (5 mm grid, jaws on multiples of 5),
    including gantry 90/270 rows that lie exactly on an edge. It also covers non-finite jaws or leaves that reach the
    computation, and a grid origin beyond `MAX_COORD_MM`. The matrix is one factor at a time around a base case, plus a
    seeded random sample of at least 50 geometries. It runs in the default suite.
@@ -120,7 +120,7 @@ case costs about 5.5 min per worker, and the cohort run multiplies that by every
 4. **Speed (AC14 replaced).** The slow test `test_ac14_full_size_vmat_case` runs the new `beam_mu` first, reads and
    prints its wall time and peak RSS, then runs the frozen reference on the same rows. It asserts bit-identity and
    `reference_wall / new_wall ≥ 10`. RSS is recorded, not asserted (`ru_maxrss` is a process high-water mark).
-5. **Existing behaviour.** The full existing suite passes unchanged, including every `tests/test_beam_volume.py`
+5. **Existing behavior.** The full existing suite passes unchanged, including every `tests/test_beam_volume.py`
    geometry, refusal, PHI and no-catch test; no test is edited to pass, except AC14 as stated in criterion 4.
 
 ## Failure handling
