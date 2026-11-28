@@ -145,7 +145,7 @@ def test_padding_is_the_ct_minimum_for_the_ct_and_zero_for_dose_and_masks():
     assert np.abs(array[edge] - pad).max() < 1e-6 and np.abs(array[3, 3, 3] - pad) < 1e-6
     dose_out = sitk.GetArrayFromImage(pre.process_dose(dose, final))
     mask_out = sitk.GetArrayFromImage(pre.process_mask(mask, final, STEPS_SMALL))
-    # final centres are -3, -1.75, -0.5, 0.75, 2, 3.25, 4.5, 5.75, 7 mm; the native grid ends at -0.5 and 4.5
+    # final centers are -3, -1.75, -0.5, 0.75, 2, 3.25, 4.5, 5.75, 7 mm; the native grid ends at -0.5 and 4.5
     outside = np.ones((9, 9, 9), bool)
     outside[2:7, 2:7, 2:7] = False
     assert pad != 0 and np.array_equal(dose_out[outside], np.zeros(outside.sum()))
@@ -204,7 +204,7 @@ def test_default_masks_take_the_nearest_native_voxel():
     out = sitk.GetArrayFromImage(pre.process_mask(mask, final, steps))
     native = sitk.GetArrayFromImage(mask)
     expected = np.zeros_like(out)
-    for z, y, x in np.ndindex(out.shape):  # independent of sitk.Resample: round each final centre's native index
+    for z, y, x in np.ndindex(out.shape):  # independent of sitk.Resample: round each final center's native index
         index = np.rint(mask.TransformPhysicalPointToContinuousIndex(final.TransformIndexToPhysicalPoint((x, y, z)))).astype(int)
         if (index >= 0).all() and (index < native.shape[::-1]).all():
             expected[z, y, x] = native[index[2], index[1], index[0]]
@@ -361,7 +361,7 @@ APPLICATOR_BYTES = b'1.5 2.5 3.5\n4.5 5.5 6.5\n'
 
 
 def grid(n=12, spacing=1.0, origin=None):
-    """Geometry of an n^3 grid centred on the origin; n and spacing may be (x, y, z) tuples, and `origin` replaces the centred one."""
+    """Geometry of an n^3 grid centered on the origin; n and spacing may be (x, y, z) tuples, and `origin` replaces the centered one."""
     n = (n,) * 3 if isinstance(n, int) else n
     spacing = (spacing,) * 3 if isinstance(spacing, (int, float)) else spacing
     return dict(spacing=spacing, origin=origin or tuple(-(a - 1) * s / 2 for a, s in zip(n, spacing, strict=True)))
@@ -382,7 +382,7 @@ def series_row(file, kind, **extra):
 
 
 def write_plan(root, patient='SYNTHETICPTA', plan='plan_1', n=12, spacing=1.0, dose=DEFAULT_DOSE, masks=None, applicator=True, direction=(1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0), origin=None, marker=None):
-    """<root>/<patient>/<plan>/ as F2a writes it. Returns (folder, series.json rows). n and spacing may be (x, y, z) tuples; `origin` replaces the centred one;
+    """<root>/<patient>/<plan>/ as F2a writes it. Returns (folder, series.json rows). n and spacing may be (x, y, z) tuples; `origin` replaces the centered one;
     `marker` ((i, j, k), value) overwrites one CT voxel."""
     masks = DEFAULT_MASKS if masks is None else masks
     geometry = dict(grid(n, spacing, origin), direction=direction)
@@ -803,12 +803,12 @@ def test_a_dose_cut_off_by_the_shape_refuses(tmp_path):
 
 
 def test_a_mask_cut_off_by_the_shape_refuses(tmp_path):
-    # the last cut-off voxel centre sits at 3.5 mm: continuous index 4.3 on the 4-voxel axis, beyond the buffer edge 3.5
+    # the last cut-off voxel center sits at 3.5 mm: continuous index 4.3 on the 4-voxel axis, beyond the buffer edge 3.5
     crop_case(tmp_path, dose=box((5, 5, 5), (7, 7, 7), value=2.0), masks={'ptv': box((5, 5, 5), (7, 7, 7)), 'bladder': box((5, 5, 5), (10, 7, 7))})
 
 
 def test_a_one_voxel_mask_that_nearest_neighbour_empties_refuses(tmp_path):
-    # 24^3 at 0.5 mm: the final centres sit on native indices 1.5, 4, 6.5, 9, 11.5, ... so index 10 is never the nearest
+    # 24^3 at 0.5 mm: the final centers sit on native indices 1.5, 4, 6.5, 9, 11.5, ... so index 10 is never the nearest
     one = np.zeros((24, 24, 24))
     one[10, 10, 10] = 1
     write_plan(tmp_path / 'converted', n=24, spacing=0.5, dose=None, masks={'ptv': one}, applicator=False)
@@ -822,7 +822,7 @@ def test_a_one_voxel_mask_that_nearest_neighbour_empties_refuses(tmp_path):
 def test_check_crop_refuses_exactly_outside_half_a_voxel_on_both_sides(axis, index, refused):
     final = blank((10, 10, 10))
     origin = [4.0, 4.0, 4.0]
-    origin[axis] = index  # the one nonzero native voxel's centre lands at this continuous index of the final grid
+    origin[axis] = index  # the one nonzero native voxel's center lands at this continuous index of the final grid
     array = np.zeros((1, 1, 1))
     array[0, 0, 0] = 1
     native = make_image(array, origin=tuple(origin))
@@ -1958,7 +1958,7 @@ def test_ac2b_a_whole_voxel_translation_lands_the_landmark_at_the_mapped_index_a
 def test_ac2c_a_rotation_about_z_plus_translation_lands_the_landmark_at_the_mapped_index_and_not_at_the_inverse_one(tmp_path):
     geometry, size, index = dict(spacing=(1.0, 1.5, 2.0), origin=(-7.0, -9.0, -6.0)), (16, 12, 10), (6, 5, 3)
     p = np.array(make_image(np.zeros(size[::-1]), **geometry).TransformIndexToPhysicalPoint(index))
-    q = np.array(FINAL.TransformIndexToPhysicalPoint((5, 4, 5)))  # the landmark is built to land on this final voxel centre
+    q = np.array(FINAL.TransformIndexToPhysicalPoint((5, 4, 5)))  # the landmark is built to land on this final voxel center
     matrix = rigid(30)
     matrix[:3, 3] = q - matrix[:3, :3] @ p
     _, done, _ = run_plan(tmp_path, [mr_spec(landmark(size, index), matrix, geometry)])
@@ -1975,7 +1975,7 @@ def test_ac2d_an_oblique_rotation_with_oblique_ct_and_mr_directions_lands_the_la
     size, index = (16, 12, 10), (6, 5, 3)
     final = pre.process_ct(make_image(np.zeros((12, 12, 12)), **grid(12), direction=ct_direction), SMALL)
     p = np.array(make_image(np.zeros(size[::-1]), **geometry).TransformIndexToPhysicalPoint(index))
-    q = np.array(final.TransformIndexToPhysicalPoint((5, 4, 5)))  # the landmark is built to land on this final voxel centre
+    q = np.array(final.TransformIndexToPhysicalPoint((5, 4, 5)))  # the landmark is built to land on this final voxel center
     matrix = np.eye(4)
     matrix[:3, :3] = axis_rotation((1, 2, -1), 34)
     matrix[:3, 3] = q - matrix[:3, :3] @ p
@@ -2841,7 +2841,7 @@ def test_preprocessing_a_preprocessed_tree_succeeds_and_sets_retained_from_this_
 
 # ---------------------------------------------------------------- allow-crop task-02: allow_crop, native-grid `retained`, `cropped`
 
-CUT = PreprocessSteps(reshape=True, new_shape=(6, 6, 6), allow_crop=True)  # a centred crop of the 12^3 plan: native indices 3..8 stay
+CUT = PreprocessSteps(reshape=True, new_shape=(6, 6, 6), allow_crop=True)  # a centered crop of the 12^3 plan: native indices 3..8 stay
 CUT_OFF = dataclasses.replace(CUT, allow_crop=False)
 HALF_OUT = box((3, 3, 0), (9, 9, 6))  # z indices 0..5: half of them (0..2) are outside the final grid
 # 1 on z 0..2 (outside), 3 on z 3..5 (inside): both are >= 0.3 Gy (10% of max), so the in-grid share of that region is 3 / 6 (the summed dose would give 9 / 12)
@@ -2966,8 +2966,8 @@ def test_allow_crop_refuses_a_dose_or_mask_entirely_outside_the_final_grid(tmp_p
 
 
 def test_a_retained_of_zero_alone_does_not_refuse_when_the_output_still_holds_voxels(tmp_path):
-    # 2 mm native, 1 mm final, 4 voxels: the one dose voxel (centre x = 3) lies outside the grid (edge at 2), but linear
-    # interpolation puts a quarter of it into the final centre at 1.5
+    # 2 mm native, 1 mm final, 4 voxels: the one dose voxel (center x = 3) lies outside the grid (edge at 2), but linear
+    # interpolation puts a quarter of it into the final center at 1.5
     single = np.zeros((12, 12, 12))
     single[6, 6, 7] = 1.0
     steps = PreprocessSteps(harmonize_spacing=True, final_spacing=(1, 1, 1), reshape=True, new_shape=(4, 4, 4), allow_crop=True)
@@ -2981,7 +2981,7 @@ def test_a_retained_of_zero_alone_does_not_refuse_when_the_output_still_holds_vo
 
 @pytest.mark.parametrize('allow_crop', [False, True])
 def test_a_dose_that_resampling_empties_refuses_with_and_without_allow_crop(tmp_path, allow_crop):
-    # 12 voxels at 1 mm into 5 mm voxels: the final centres (+-2.5 mm) are 2 mm from the one voxel at 0.5 mm, beyond linear reach
+    # 12 voxels at 1 mm into 5 mm voxels: the final centers (+-2.5 mm) are 2 mm from the one voxel at 0.5 mm, beyond linear reach
     single = np.zeros((12, 12, 12))
     single[6, 6, 6] = 1.0
     steps = PreprocessSteps(harmonize_spacing=True, final_spacing=(5, 5, 5), allow_crop=allow_crop)
@@ -3033,7 +3033,7 @@ def test_a_native_dose_grid_larger_than_the_final_grid_with_values_only_inside_h
 
 def test_a_sub_threshold_tail_past_the_edge_counts_as_cropped_but_leaves_the_dose_retained_exactly_one(tmp_path):
     tail = box((3, 3, 3), (9, 9, 9), value=1.0)
-    tail[3, 6, 2] = 1e-9  # one native voxel centre just outside the kept indices 3..8
+    tail[3, 6, 2] = 1e-9  # one native voxel center just outside the kept indices 3..8
     write_plan(tmp_path / 'converted', dose=tail, masks={})
     report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', CUT)
     assert plan_row(report).cropped == 1
@@ -3209,7 +3209,7 @@ def test_counts_toward_retained_says_which_rows_set_the_plan_minimum(row, counts
 
 
 def test_native_retained_of_an_empty_image_is_one_and_of_a_cut_box_the_in_grid_share():
-    final = blank((6, 6, 6), origin=(-2.5, -2.5, -2.5))  # centres -2.5..2.5: native centres 0..11 mm shifted below
+    final = blank((6, 6, 6), origin=(-2.5, -2.5, -2.5))  # centers -2.5..2.5: native centers 0..11 mm shifted below
     native = make_image(np.zeros((12, 12, 12)), origin=(-5.5, -5.5, -5.5))
     assert pre.native_retained(native, final) == 1.0
     cut = make_image(HALF_OUT, origin=(-5.5, -5.5, -5.5))
@@ -3217,7 +3217,7 @@ def test_native_retained_of_an_empty_image_is_one_and_of_a_cut_box_the_in_grid_s
 
 
 @pytest.mark.parametrize('axis', range(3))
-@pytest.mark.parametrize(('first', 'share'), [(-1.5, 0.5), (-0.5, 1.0), (8.5, 0.5), (7.5, 1.0)])  # two voxels of 1: the one centred at 9.5 is out, at -0.5 in
+@pytest.mark.parametrize(('first', 'share'), [(-1.5, 0.5), (-0.5, 1.0), (8.5, 0.5), (7.5, 1.0)])  # two voxels of 1: the one centered at 9.5 is out, at -0.5 in
 def test_native_retained_keeps_the_low_half_voxel_edge_and_drops_the_high_one(axis, first, share):
     final = blank((10, 10, 10))
     origin = [4.0, 4.0, 4.0]
@@ -3654,14 +3654,14 @@ def test_the_hu_window_reason_is_a_fixed_constant_distinct_from_the_others():
     assert isinstance(pre.REASON_HU_WINDOW, str) and pre.REASON_HU_WINDOW not in (pre.REASON_NO_STEPS, pre.REASON_ALLOW_CROP_STEPS, pre.REASON_AHE_OPTIONS)
 
 
-# ---- centred reshape (#372) task-01: the isocenter and dwells centres. Each fixture has a different offset per axis, anisotropic spacing and a non-zero origin. ----
+# ---- centered reshape (#372) task-01: the isocenter and dwells centers. Each fixture has a different offset per axis, anisotropic spacing and a non-zero origin. ----
 
-CENTRED_N = (20, 16, 14)  # CT size, (x, y, z)
-CENTRED_SPACING = (0.5, 1.25, 2.0)  # dyadic: a NIfTI header stores float32, so these stay exact
-CENTRED_ORIGIN = (-3.25, 7.5, -12.0)
-CENTRED_SHAPE = (6, 7, 8)  # N // 2 is (3, 3, 4); (N - 1) // 2 would be (2, 3, 3)
+CENTERED_N = (20, 16, 14)  # CT size, (x, y, z)
+CENTERED_SPACING = (0.5, 1.25, 2.0)  # dyadic: a NIfTI header stores float32, so these stay exact
+CENTERED_ORIGIN = (-3.25, 7.5, -12.0)
+CENTERED_SHAPE = (6, 7, 8)  # N // 2 is (3, 3, 4); (N - 1) // 2 would be (2, 3, 3)
 MARKER = 5000.0  # a CT value found nowhere else (the ramp runs -1000 to 200)
-CENTRED = PreprocessSteps(reshape=True, new_shape=CENTRED_SHAPE, reshape_centre='isocenter')
+CENTERED = PreprocessSteps(reshape=True, new_shape=CENTERED_SHAPE, reshape_center='isocenter')
 ISO = (2.375, 18.4375, -1.25)  # CT index (11.25, 8.75, 5.375), so voxel (11, 9, 5); by hand: origin + index * spacing
 SPREAD = (2.0, -5.0, 4.0)  # mm, (4, -4, 2) voxels
 ISO_A, ISO_B = (4.375, 13.4375, 2.75), (0.375, 23.4375, -6.75)  # ISO + SPREAD and ISO - SPREAD: their mean is ISO
@@ -3670,7 +3670,7 @@ ISO_HALF = (2.0, 19.0625, -3.0)  # CT index (10.5, 9.25, 4.5): x and z halfway, 
 
 
 def add_points(tmp_path, folder, kind, points, weights=None):
-    """The plan table of `kind` ('plan', 'ion_plan' or 'dwell') in the real schema, rows from a synthetic plan on the folder's CT with the isocentre
+    """The plan table of `kind` ('plan', 'ion_plan' or 'dwell') in the real schema, rows from a synthetic plan on the folder's CT with the isocenter
     (dwell position) of each row replaced by a point (x, y, z in mm) and a dwell's dwell_weight by a weight; plus its series.json row."""
     import synthetic_dicom as sd
     from test_dwell_table import plan_of
@@ -3692,39 +3692,39 @@ def add_points(tmp_path, folder, kind, points, weights=None):
     save_rows(folder, [*saved, {**saved[-1], **series_row(name, kind, modality='RTPLAN')}])
 
 
-def centred_plan(tmp_path, root, tables=(), marker=((11, 9, 5), MARKER), **plan):
-    """A plan under `root` on the centred fixture CT (the marker voxel set) with `tables`, ((kind, points[, weights]), ...); returns the folder."""
-    folder, _ = write_plan(root, n=CENTRED_N, spacing=CENTRED_SPACING, origin=CENTRED_ORIGIN, marker=marker, **({'dose': None, 'masks': {}} | plan))  # the default dose and masks are on a 12-voxel cube
+def centered_plan(tmp_path, root, tables=(), marker=((11, 9, 5), MARKER), **plan):
+    """A plan under `root` on the centered fixture CT (the marker voxel set) with `tables`, ((kind, points[, weights]), ...); returns the folder."""
+    folder, _ = write_plan(root, n=CENTERED_N, spacing=CENTERED_SPACING, origin=CENTERED_ORIGIN, marker=marker, **({'dose': None, 'masks': {}} | plan))  # the default dose and masks are on a 12-voxel cube
     for table in tables:
         add_points(tmp_path, folder, *table)
     return folder
 
 
-def run_centred(tmp_path, steps, tables=(), name='run', **plan):
-    """One centred plan preprocessed under tmp_path/name; returns (report, output plan folder, converted plan folder)."""
+def run_centered(tmp_path, steps, tables=(), name='run', **plan):
+    """One centered plan preprocessed under tmp_path/name; returns (report, output plan folder, converted plan folder)."""
     root = tmp_path / name
-    folder = centred_plan(tmp_path, root / 'converted', tables, **plan)
+    folder = centered_plan(tmp_path, root / 'converted', tables, **plan)
     report = pre.preprocess(root / 'converted', root / 'out', steps)
     return report, root / 'out' / 'SYNTHETICPTA' / 'plan_1', folder
 
 
-def centred_ct(done, steps):
+def centered_ct(done, steps):
     return sitk.GetArrayFromImage(read_out(done, pre.output_name(conv.CT_NAME, steps, ct=True, image=True)))
 
 
-def assert_marker_centred(tmp_path, tables, steps=CENTRED, **plan):
-    """The marker voxel is at output index N // 2 per axis, once; the image-centred run puts it elsewhere. Arrays are (z, y, x)."""
-    report, done, _ = run_centred(tmp_path, steps, tables, **plan)
-    base_report, base_done, _ = run_centred(tmp_path, dataclasses.replace(steps, reshape_centre='image', reshape_roi=()), tables, name='image', **plan)
+def assert_marker_centered(tmp_path, tables, steps=CENTERED, **plan):
+    """The marker voxel is at output index N // 2 per axis, once; the image-centered run puts it elsewhere. Arrays are (z, y, x)."""
+    report, done, _ = run_centered(tmp_path, steps, tables, **plan)
+    base_report, base_done, _ = run_centered(tmp_path, dataclasses.replace(steps, reshape_center='image', reshape_roi=()), tables, name='image', **plan)
     assert plan_row(report).outcome == plan_row(base_report).outcome == 'preprocessed'
-    out, base = centred_ct(done, steps), centred_ct(base_done, steps)
+    out, base = centered_ct(done, steps), centered_ct(base_done, steps)
     assert out.shape == base.shape == (8, 7, 6)
     assert out[4, 3, 3] == MARKER and (out == MARKER).sum() == 1
     assert base[2, 4, 4] == MARKER and base[4, 3, 3] != MARKER and not np.array_equal(out, base)  # torchio's split puts it at (4, 4, 2) in (x, y, z)
     return done, base_done
 
 
-def test_crop_or_pad_at_places_the_centre_voxel_at_n_div_2_and_pads_and_crops_per_axis():
+def test_crop_or_pad_at_places_the_center_voxel_at_n_div_2_and_pads_and_crops_per_axis():
     array = np.arange(4 * 5 * 6).reshape(4, 5, 6)  # (z, y, x)
     image = make_image(array, spacing=(0.5, 1.25, 2.0), origin=(10.0, 20.0, 30.0))
     out = pre.crop_or_pad_at(image, (4, 3, 5), -7.0, (1, 3, 2))  # starts (-1, 2, 0): x pads 1 and crops 2, y crops 2, z pads 1
@@ -3737,49 +3737,49 @@ def test_crop_or_pad_at_places_the_centre_voxel_at_n_div_2_and_pads_and_crops_pe
 @pytest.mark.parametrize('tables', [
     [('plan', [ISO])],
     [('plan', [ISO_A, ISO_B])],
-    [('plan', [ISO_A, ISO_A, ISO_A, ISO_B])],  # a repeated isocentre counts once: the mean of the rows would sit between A and ISO
-    [('plan', [ISO_A, ISO_A, ISO_A]), ('ion_plan', [ISO_B, ISO_B])],  # pooled: neither table alone centres on ISO
+    [('plan', [ISO_A, ISO_A, ISO_A, ISO_B])],  # a repeated isocenter counts once: the mean of the rows would sit between A and ISO
+    [('plan', [ISO_A, ISO_A, ISO_A]), ('ion_plan', [ISO_B, ISO_B])],  # pooled: neither table alone centers on ISO
 ], ids=['one', 'two_distinct', 'repeated_counts_once', 'plan_and_ion_plan_pooled'])
-def test_isocenter_centres_the_voxel_nearest_the_mean_of_the_distinct_isocentres(tmp_path, tables):
-    assert_marker_centred(tmp_path, tables)
+def test_isocenter_centers_the_voxel_nearest_the_mean_of_the_distinct_isocenters(tmp_path, tables):
+    assert_marker_centered(tmp_path, tables)
 
 
-def test_the_output_plan_table_indexes_the_isocentre_within_half_a_voxel_of_the_centre(tmp_path):
-    _, done, _ = run_centred(tmp_path, CENTRED, [('plan', [ISO])])
+def test_the_output_plan_table_indexes_the_isocenter_within_half_a_voxel_of_the_center(tmp_path):
+    _, done, _ = run_centered(tmp_path, CENTERED, [('plan', [ISO])])
     table = pq.read_table(done / conv.PLAN_NAME)
     got = [table[f'isocenter_{axis}'].to_pylist() for axis in 'ijk']
     assert all(v == pytest.approx(want, abs=1e-5) for values, want in zip(got, (3.25, 2.75, 4.375), strict=True) for v in values)  # N // 2 = (3, 3, 4) plus the sub-voxel offset
     assert all(abs(v - c) <= 0.5 for values, c in zip(got, (3, 3, 4), strict=True) for v in values)
 
 
-def test_isocenter_centres_on_the_grid_entering_reshape_not_the_native_one(tmp_path):
-    steps = PreprocessSteps(resample=True, reshape=True, new_shape=CENTRED_SHAPE, reshape_centre='isocenter')  # 1 mm: the grid is (10, 20, 28)
+def test_isocenter_centers_on_the_grid_entering_reshape_not_the_native_one(tmp_path):
+    steps = PreprocessSteps(resample=True, reshape=True, new_shape=CENTERED_SHAPE, reshape_center='isocenter')  # 1 mm: the grid is (10, 20, 28)
     got = []
-    for centre in ('isocenter', 'image'):
-        _, done, _ = run_centred(tmp_path, dataclasses.replace(steps, reshape_centre=centre), [('plan', [ISO])], name=centre)
+    for center in ('isocenter', 'image'):
+        _, done, _ = run_centered(tmp_path, dataclasses.replace(steps, reshape_center=center), [('plan', [ISO])], name=center)
         table = pq.read_table(done / conv.PLAN_NAME)
         got.append([table[f'isocenter_{axis}'].to_pylist()[0] for axis in 'ijk'])
     assert got[0] == pytest.approx([3.375, 3.0625, 4.25], abs=1e-4)  # resampled index (5.375, 11.0625, 11.25) less the window start (2, 8, 7)
-    assert abs(got[1][1] - 3) > 0.5 and abs(got[1][2] - 4) > 0.5  # the image-centred run leaves it off the centre on y and z
+    assert abs(got[1][1] - 3) > 0.5 and abs(got[1][2] - 4) > 0.5  # the image-centered run leaves it off the center on y and z
 
 
 DWELL_POINTS = [(4.375, 13.4375, 2.75), (4.375, 13.4375, 2.75), (-1.625, 28.4375, -3.25), (2.375, 18.4375, -7.25), (-2.0, 22.5, 10.0)]  # the first four average to ISO; the last is far
 DWELL_WEIGHTS = [0.5, 0.5, 2.0, 1.0, 0.0]  # unweighted mean of the active rows, each once: the distinct rows, or the weights, would move it
 
 
-def test_dwells_centre_on_the_unweighted_mean_of_the_active_dwells_and_a_zero_weight_dwell_is_ignored(tmp_path):
-    done, _ = assert_marker_centred(tmp_path, [('dwell', DWELL_POINTS, DWELL_WEIGHTS)], dataclasses.replace(CENTRED, reshape_centre='dwells'))
+def test_dwells_center_on_the_unweighted_mean_of_the_active_dwells_and_a_zero_weight_dwell_is_ignored(tmp_path):
+    done, _ = assert_marker_centered(tmp_path, [('dwell', DWELL_POINTS, DWELL_WEIGHTS)], dataclasses.replace(CENTERED, reshape_center='dwells'))
     table = pq.read_table(done / DWELL_NAME).to_pydict()
     active = [k for k, w in enumerate(table['dwell_weight']) if w > 0]
     assert [sum(table[f'position_{axis}'][k] for k in active) / len(active) for axis in 'ijk'] == pytest.approx([3.25, 2.75, 4.375], abs=1e-5)
 
 
-def test_a_dose_hot_block_and_a_mask_at_the_isocentre_land_at_n_div_2(tmp_path):
-    dose, mask = box((10, 7, 3), (13, 12, 8), CENTRED_N, 3.0), box((10, 8, 4), (13, 11, 7), CENTRED_N)  # 3x5x5 and 3x3x3 voxels, both centred on voxel (11, 9, 5)
+def test_a_dose_hot_block_and_a_mask_at_the_isocenter_land_at_n_div_2(tmp_path):
+    dose, mask = box((10, 7, 3), (13, 12, 8), CENTERED_N, 3.0), box((10, 8, 4), (13, 11, 7), CENTERED_N)  # 3x5x5 and 3x3x3 voxels, both centered on voxel (11, 9, 5)
     found = []
-    for name, centre in (('centred', 'isocenter'), ('image', 'image')):
-        steps = dataclasses.replace(CENTRED, reshape_centre=centre)
-        report, done, _ = run_centred(tmp_path, steps, [('plan', [ISO])], name=name, dose=dose, masks={'ptv': mask})
+    for name, center in (('centered', 'isocenter'), ('image', 'image')):
+        steps = dataclasses.replace(CENTERED, reshape_center=center)
+        report, done, _ = run_centered(tmp_path, steps, [('plan', [ISO])], name=name, dose=dose, masks={'ptv': mask})
         assert plan_row(report).outcome == 'preprocessed'
         found.append([np.argwhere(sitk.GetArrayFromImage(read_out(done, pre.output_name(file, steps))) > 0.5) for file in (conv.DOSE_NAME, 'ptv.nii.gz')])
     for points, count in zip(found[0], (75, 27), strict=True):
@@ -3787,9 +3787,9 @@ def test_a_dose_hot_block_and_a_mask_at_the_isocentre_land_at_n_div_2(tmp_path):
     assert all(points.mean(axis=0).tolist() != [4.0, 3.0, 3.0] for points in found[1])
 
 
-def test_a_centre_near_the_edge_pads_with_the_ct_minimum_and_keeps_the_shape(tmp_path):
-    report, done, _ = run_centred(tmp_path, CENTRED, [('plan', [ISO_EDGE])], marker=((2, 9, 12), MARKER))
-    out = centred_ct(done, CENTRED)
+def test_a_center_near_the_edge_pads_with_the_ct_minimum_and_keeps_the_shape(tmp_path):
+    report, done, _ = run_centered(tmp_path, CENTERED, [('plan', [ISO_EDGE])], marker=((2, 9, 12), MARKER))
+    out = centered_ct(done, CENTERED)
     assert plan_row(report).outcome == 'preprocessed' and out.shape == (8, 7, 6)
     assert out[4, 3, 3] == MARKER  # (z, y, x) = N // 2 reversed
     padded = np.zeros(out.shape, bool)
@@ -3798,16 +3798,16 @@ def test_a_centre_near_the_edge_pads_with_the_ct_minimum_and_keeps_the_shape(tmp
 
 
 def test_the_fov_mask_is_one_exactly_on_the_voxels_that_come_from_the_ct(tmp_path):
-    steps = dataclasses.replace(CENTRED, series_fov_mask=True)
-    report, done, _ = run_centred(tmp_path, steps, [('plan', [ISO_EDGE])], marker=((2, 9, 12), MARKER))
+    steps = dataclasses.replace(CENTERED, series_fov_mask=True)
+    report, done, _ = run_centered(tmp_path, steps, [('plan', [ISO_EDGE])], marker=((2, 9, 12), MARKER))
     fov = sitk.GetArrayFromImage(read_out(done, f'fovmask_{pre.output_name(conv.CT_NAME, steps, ct=True, image=True)}'))
     expected = np.zeros((8, 7, 6), np.uint8)
     expected[0:6, :, 1:6] = 1  # x: window -1 .. 4 (voxel 0 is padding); z: window 8 .. 15 (voxels 14 and 15 are padding)
     assert plan_row(report).outcome == 'preprocessed' and np.array_equal(fov, expected)
 
 
-def test_a_centre_exactly_halfway_between_two_voxels_rounds_up(tmp_path):
-    assert_marker_centred(tmp_path, [('plan', [ISO_HALF])])  # x 10.5 and z 4.5 from even voxels: half-to-even would give (10, 9, 4)
+def test_a_center_exactly_halfway_between_two_voxels_rounds_up(tmp_path):
+    assert_marker_centered(tmp_path, [('plan', [ISO_HALF])])  # x 10.5 and z 4.5 from even voxels: half-to-even would give (10, 9, 4)
 
 
 NO_PLAN, FAR_X, FAR_Z = (), [('plan', [(500.0, ISO[1], ISO[2])])], [('plan', [(ISO[0], ISO[1], -500.0)])]
@@ -3817,65 +3817,65 @@ NO_PLAN, FAR_X, FAR_Z = (), [('plan', [(500.0, ISO[1], ISO[2])])], [('plan', [(I
     ('isocenter', NO_PLAN), ('dwells', [('plan', [ISO])]), ('dwells', [('dwell', [ISO, ISO], [0.0, 0.0])]),
     ('isocenter', [('plan', [(float('nan'), ISO[1], ISO[2])])]), ('isocenter', FAR_X), ('isocenter', FAR_Z),
 ], ids=['no_plan_table', 'no_dwell_table', 'every_weight_zero', 'not_finite', 'far_past_the_end', 'far_before_the_start'])
-def test_a_plan_with_no_usable_centre_is_refused_alone_and_writes_nothing(tmp_path, mode, tables):
+def test_a_plan_with_no_usable_center_is_refused_alone_and_writes_nothing(tmp_path, mode, tables):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
-    centred_plan(tmp_path, converted, tables)
-    centred_plan(tmp_path, converted, [('plan', [ISO]), ('dwell', [ISO], [1.0])], patient='SYNTHETICPTB')
-    report = pre.preprocess(converted, out, dataclasses.replace(CENTRED, reshape_centre=mode))
+    centered_plan(tmp_path, converted, tables)
+    centered_plan(tmp_path, converted, [('plan', [ISO]), ('dwell', [ISO], [1.0])], patient='SYNTHETICPTB')
+    report = pre.preprocess(converted, out, dataclasses.replace(CENTERED, reshape_center=mode))
     assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [
-        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
+        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
     assert not (out / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
 @pytest.mark.parametrize('content', [b'not parquet', 'empty', 'other_schema'])
-def test_an_unreadable_empty_or_wrong_schema_plan_table_refuses_with_no_centre(tmp_path, content):
+def test_an_unreadable_empty_or_wrong_schema_plan_table_refuses_with_no_center(tmp_path, content):
     from rt_dataprep import ion_plan_table, plan_table
-    folder = centred_plan(tmp_path, tmp_path / 'converted', [('plan', [ISO])])
+    folder = centered_plan(tmp_path, tmp_path / 'converted', [('plan', [ISO])])
     if isinstance(content, bytes):
         (folder / conv.PLAN_NAME).write_bytes(content)
     else:
         pq.write_table(plan_table.to_table([]) if content == 'empty' else ion_plan_table.to_table([]), folder / conv.PLAN_NAME)
-    report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', CENTRED)
-    assert [(r.outcome, r.reason) for r in report.rows] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE)] and not (tmp_path / 'out' / 'SYNTHETICPTA' / 'plan_1').exists()
+    report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', CENTERED)
+    assert [(r.outcome, r.reason) for r in report.rows] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER)] and not (tmp_path / 'out' / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
-def test_a_study_folder_in_an_isocenter_run_is_image_centred(tmp_path):
+def test_a_study_folder_in_an_isocenter_run_is_image_centered(tmp_path):
     outs = {}
-    for name, steps in (('centred', CENTRED), ('image', dataclasses.replace(CENTRED, reshape_centre='image'))):
+    for name, steps in (('centered', CENTERED), ('image', dataclasses.replace(CENTERED, reshape_center='image'))):
         root = tmp_path / name
-        centred_plan(tmp_path, root / 'converted', [('plan', [ISO])])
+        centered_plan(tmp_path, root / 'converted', [('plan', [ISO])])
         write_study_tree(root / 'converted')
         pre.preprocess(root / 'converted', root / 'out', steps)
         outs[name] = root / 'out' / 'SYNTHETICPTA'
     names = sorted(p.name for p in (outs['image'] / 'study_1').glob('*.nii.gz'))
     assert len(names) == 2
     for name in names:
-        a, b = (sitk.ReadImage(str(outs[k] / 'study_1' / name)) for k in ('centred', 'image'))
+        a, b = (sitk.ReadImage(str(outs[k] / 'study_1' / name)) for k in ('centered', 'image'))
         assert np.array_equal(sitk.GetArrayFromImage(a), sitk.GetArrayFromImage(b)) and a.GetOrigin() == b.GetOrigin()
-    assert not np.array_equal(centred_ct(outs['centred'] / 'plan_1', CENTRED), centred_ct(outs['image'] / 'plan_1', CENTRED))  # the control: the plan folder did move
+    assert not np.array_equal(centered_ct(outs['centered'] / 'plan_1', CENTERED), centered_ct(outs['image'] / 'plan_1', CENTERED))  # the control: the plan folder did move
 
 
 @pytest.mark.parametrize('steps', [
-    PreprocessSteps(reshape=True, reshape_centre='middle'),
-    PreprocessSteps(rescale=True, reshape_centre='isocenter'),
-    PreprocessSteps(reshape=True, reshape_centre='roi'),
+    PreprocessSteps(reshape=True, reshape_center='middle'),
+    PreprocessSteps(rescale=True, reshape_center='isocenter'),
+    PreprocessSteps(reshape=True, reshape_center='roi'),
     PreprocessSteps(reshape=True, reshape_roi=('PTV',)),
-    PreprocessSteps(reshape=True, reshape_centre='dwells', reshape_roi=('PTV',)),
-    PreprocessSteps(reshape=True, reshape_centre='dose', reshape_roi=('PTV',)),
+    PreprocessSteps(reshape=True, reshape_center='dwells', reshape_roi=('PTV',)),
+    PreprocessSteps(reshape=True, reshape_center='dose', reshape_roi=('PTV',)),
 ])
-def test_a_bad_reshape_centre_raises_before_any_output(tmp_path, steps):
-    centred_plan(tmp_path, tmp_path / 'converted', [('plan', [ISO])])
+def test_a_bad_reshape_center_raises_before_any_output(tmp_path, steps):
+    centered_plan(tmp_path, tmp_path / 'converted', [('plan', [ISO])])
     with pytest.raises(ValueError) as caught:
         pre.preprocess(tmp_path / 'converted', tmp_path / 'out', steps)
-    assert str(caught.value) == pre.REASON_RESHAPE_CENTRE and not (tmp_path / 'out').exists()
+    assert str(caught.value) == pre.REASON_RESHAPE_CENTER and not (tmp_path / 'out').exists()
 
 
-def test_the_centre_reasons_are_fixed_text_with_no_digits_and_the_default_is_the_image_centre():
-    assert not any(c.isdigit() for c in pre.REASON_NO_CENTRE + pre.REASON_RESHAPE_CENTRE) and pre.REASON_NO_CENTRE != pre.REASON_RESHAPE_CENTRE
-    assert (PreprocessSteps().reshape_centre, PreprocessSteps().reshape_roi) == ('image', ())
+def test_the_center_reasons_are_fixed_text_with_no_digits_and_the_default_is_the_image_center():
+    assert not any(c.isdigit() for c in pre.REASON_NO_CENTER + pre.REASON_RESHAPE_CENTER) and pre.REASON_NO_CENTER != pre.REASON_RESHAPE_CENTER
+    assert (PreprocessSteps().reshape_center, PreprocessSteps().reshape_roi) == ('image', ())
 
 
-# ---- centred reshape (#372) task-02: the roi and dose centres. Both reuse the task-01 fixture: marker voxel (11, 9, 5), a different offset per axis. ----
+# ---- centered reshape (#372) task-02: the roi and dose centers. Both reuse the task-01 fixture: marker voxel (11, 9, 5), a different offset per axis. ----
 
 def test_weighted_centroid_is_the_physical_point_of_the_marginal_means_in_x_y_z_order():
     array = np.zeros((4, 5, 6))  # (z, y, x)
@@ -3886,21 +3886,21 @@ def test_weighted_centroid_is_the_physical_point_of_the_marginal_means_in_x_y_z_
     assert pre.weighted_centroid(make_image(np.zeros((2, 2, 2))), False) is None
 
 
-def test_weighted_centroid_of_a_vector_pixel_image_is_none_not_an_error():  # #376: becomes REASON_NO_CENTRE, not REASON_INTERNAL
+def test_weighted_centroid_of_a_vector_pixel_image_is_none_not_an_error():  # #376: becomes REASON_NO_CENTER, not REASON_INTERNAL
     vector = sitk.GetImageFromArray(np.ones((2, 3, 4, 2)), isVector=True)
     assert vector.GetNumberOfComponentsPerPixel() == 2
     assert pre.weighted_centroid(vector, True) is None and pre.weighted_centroid(vector, False) is None
 
 
-ROI = dataclasses.replace(CENTRED, reshape_centre='roi', reshape_roi=('PTV',), allow_crop=True)  # allow_crop: the image-centred control run cuts the blocks
-BLOCK = box((10, 7, 3), (13, 12, 8), CENTRED_N)  # 3x5x5 voxels centred on voxel (11, 9, 5)
-FAR_BLOCK = box((8, 6, 3), (10, 8, 5), CENTRED_N)  # centroid voxel (8.5, 6.5, 3.5): rounds to (9, 7, 4), off the marker on every axis; kept by the image-centred window too
+ROI = dataclasses.replace(CENTERED, reshape_center='roi', reshape_roi=('PTV',), allow_crop=True)  # allow_crop: the image-centered control run cuts the blocks
+BLOCK = box((10, 7, 3), (13, 12, 8), CENTERED_N)  # 3x5x5 voxels centered on voxel (11, 9, 5)
+FAR_BLOCK = box((8, 6, 3), (10, 8, 5), CENTERED_N)  # centroid voxel (8.5, 6.5, 3.5): rounds to (9, 7, 4), off the marker on every axis; kept by the image-centered window too
 FAR_VOXEL = BLOCK.copy()
-FAR_VOXEL[9, 13, 15] = 1.0  # one outlier: the centroid moves by 0.05 voxel (still the marker) while the bounding box centre moves to (12.5, 10, 6)
+FAR_VOXEL[9, 13, 15] = 1.0  # one outlier: the centroid moves by 0.05 voxel (still the marker) while the bounding box center moves to (12.5, 10, 6)
 
 
-def test_roi_centres_on_the_centroid_of_the_mask_not_the_middle_of_its_bounding_box(tmp_path):
-    assert_marker_centred(tmp_path, [], ROI, masks={'PTV': FAR_VOXEL, 'bladder': FAR_BLOCK})
+def test_roi_centers_on_the_centroid_of_the_mask_not_the_middle_of_its_bounding_box(tmp_path):
+    assert_marker_centered(tmp_path, [], ROI, masks={'PTV': FAR_VOXEL, 'bladder': FAR_BLOCK})
 
 
 @pytest.mark.parametrize(('names', 'masks'), [
@@ -3910,12 +3910,12 @@ def test_roi_centres_on_the_centroid_of_the_mask_not_the_middle_of_its_bounding_
     (('bladder', 'PTV'), {'PTV': FAR_BLOCK, 'bladder': BLOCK}),  # the first name that matches decides
 ], ids=['missing_name_then_case_insensitive', 'exact_wins', 'first_case_insensitive', 'first_name_wins'])
 def test_roi_names_pick_the_mask_exact_then_case_insensitive_in_name_order(tmp_path, names, masks):
-    assert_marker_centred(tmp_path, [], dataclasses.replace(ROI, reshape_roi=names), masks=masks)
+    assert_marker_centered(tmp_path, [], dataclasses.replace(ROI, reshape_roi=names), masks=masks)
 
 
-def test_a_dose_centres_on_its_weighted_centroid_not_the_centroid_of_its_nonzero_voxels(tmp_path):
-    dose = box((10, 8, 4), (13, 11, 7), CENTRED_N, 100.0) + box((8, 6, 3), (10, 8, 5), CENTRED_N, 0.5)  # a hot block at voxel (11, 9, 5), a faint one at (8.5, 6.5, 3.5)
-    assert_marker_centred(tmp_path, [], dataclasses.replace(ROI, reshape_centre='dose', reshape_roi=()), dose=dose)  # the nonzero voxels' centroid (10.4, 8.4, 4.7) would put it at voxel (10, 8, 5)
+def test_a_dose_centers_on_its_weighted_centroid_not_the_centroid_of_its_nonzero_voxels(tmp_path):
+    dose = box((10, 8, 4), (13, 11, 7), CENTERED_N, 100.0) + box((8, 6, 3), (10, 8, 5), CENTERED_N, 0.5)  # a hot block at voxel (11, 9, 5), a faint one at (8.5, 6.5, 3.5)
+    assert_marker_centered(tmp_path, [], dataclasses.replace(ROI, reshape_center='dose', reshape_roi=()), dose=dose)  # the nonzero voxels' centroid (10.4, 8.4, 4.7) would put it at voxel (10, 8, 5)
 
 
 @pytest.mark.parametrize('plan', [
@@ -3924,36 +3924,36 @@ def test_a_dose_centres_on_its_weighted_centroid_not_the_centroid_of_its_nonzero
     dict(masks={'PTV_2': BLOCK}),  # a longer name is not a match
     dict(masks={}),  # no mask at all
 ], ids=['no_match', 'empty_mask', 'no_partial_match', 'no_masks'])
-def test_a_roi_with_no_usable_mask_is_refused_alone_with_no_centre_and_writes_nothing(tmp_path, plan):
+def test_a_roi_with_no_usable_mask_is_refused_alone_with_no_center_and_writes_nothing(tmp_path, plan):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
-    centred_plan(tmp_path, converted, **plan)
-    centred_plan(tmp_path, converted, patient='SYNTHETICPTB', masks={'PTV': BLOCK})
+    centered_plan(tmp_path, converted, **plan)
+    centered_plan(tmp_path, converted, patient='SYNTHETICPTB', masks={'PTV': BLOCK})
     report = pre.preprocess(converted, out, ROI)
     assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [
-        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
+        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
     assert not (out / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
 @pytest.mark.parametrize('dose', [np.zeros_like(BLOCK), None], ids=['all_zero', 'no_dose'])
-def test_a_dose_with_no_weight_or_no_dose_is_refused_alone_with_no_centre_and_writes_nothing(tmp_path, dose):
+def test_a_dose_with_no_weight_or_no_dose_is_refused_alone_with_no_center_and_writes_nothing(tmp_path, dose):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
-    centred_plan(tmp_path, converted, dose=dose)
-    centred_plan(tmp_path, converted, patient='SYNTHETICPTB', dose=BLOCK * 2.0)
-    report = pre.preprocess(converted, out, dataclasses.replace(ROI, reshape_centre='dose', reshape_roi=()))
+    centered_plan(tmp_path, converted, dose=dose)
+    centered_plan(tmp_path, converted, patient='SYNTHETICPTB', dose=BLOCK * 2.0)
+    report = pre.preprocess(converted, out, dataclasses.replace(ROI, reshape_center='dose', reshape_roi=()))
     assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [
-        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
+        ('SYNTHETICPTA', conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER), ('SYNTHETICPTB', pre.OUTCOME_PREPROCESSED, '')]
     assert not (out / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
 @pytest.mark.parametrize(('mode', 'file'), [('roi', 'PTV.nii.gz'), ('dose', conv.DOSE_NAME)])
 def test_an_unreadable_mask_or_dose_keeps_the_file_unreadable_reason(tmp_path, mode, file):
-    folder = centred_plan(tmp_path, tmp_path / 'converted', masks={'PTV': BLOCK}, dose=BLOCK)
+    folder = centered_plan(tmp_path, tmp_path / 'converted', masks={'PTV': BLOCK}, dose=BLOCK)
     (folder / file).write_bytes(b'not a nifti')
-    report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', dataclasses.replace(ROI, reshape_centre=mode, reshape_roi=ROI.reshape_roi if mode == 'roi' else ()))
+    report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', dataclasses.replace(ROI, reshape_center=mode, reshape_roi=ROI.reshape_roi if mode == 'roi' else ()))
     assert [(r.outcome, r.reason) for r in report.rows] == [(conv.OUTCOME_REFUSED, pre.REASON_FILE_UNREADABLE)] and not (tmp_path / 'out' / 'SYNTHETICPTA' / 'plan_1').exists()
 
 
 def test_roi_matches_mask_rows_only_not_an_applicator_of_that_name(tmp_path):
-    centred_plan(tmp_path, tmp_path / 'converted', masks={'bladder': BLOCK})  # write_plan adds the applicator row 'applicator_a'
+    centered_plan(tmp_path, tmp_path / 'converted', masks={'bladder': BLOCK})  # write_plan adds the applicator row 'applicator_a'
     report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', dataclasses.replace(ROI, reshape_roi=('applicator_a',)))
-    assert [(r.outcome, r.reason) for r in report.rows] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTRE)]
+    assert [(r.outcome, r.reason) for r in report.rows] == [(conv.OUTCOME_REFUSED, pre.REASON_NO_CENTER)]
