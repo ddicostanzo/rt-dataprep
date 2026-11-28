@@ -766,6 +766,25 @@ def test_version_prints_the_installed_version(capsys):
     assert exc.value.code == 0 and capsys.readouterr().out == f'rt_dataprep {version("rt-dataprep")}\n'
 
 
+def test_a_command_runs_when_the_package_metadata_is_missing(calls, monkeypatch):  # #351: PYTHONPATH=src, not installed
+    from importlib.metadata import PackageNotFoundError
+    def missing(name):
+        raise PackageNotFoundError(name)
+    monkeypatch.setattr(cli, 'version', missing)
+    cli.main(['organize', 'a', 'b'])
+    assert calls == [('organize', ('a', 'b'), {'workers': 'auto', 'overwrite': False})]
+
+
+def test_organize_outside_root_refusal_prints_its_reason(monkeypatch, capsys):  # #370
+    from rt_dataprep import organize as org
+    def refuse(*args, **kwargs):
+        raise ValueError(org.REASON_OUTSIDE_ROOT)
+    monkeypatch.setattr(cli, 'organize', refuse)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['organize', 'a', 'b'])
+    assert exc.value.code == 1 and capsys.readouterr().err == f'rt_dataprep: {org.REASON_OUTSIDE_ROOT}\n'
+
+
 @pytest.mark.parametrize('argv', [['organize', '{}', 'out'], ['convert', '{}', 'out'], ['preprocess', '{}', 'out', '--rescale'],
                                   ['manifest', '{}'], ['split', '{}', '--test-size', '0.2', '--val-size', '0.2', '--seed', '0']])
 def test_a_missing_input_root_exits_1_with_its_own_path_free_text(argv, tmp_path, capsys):

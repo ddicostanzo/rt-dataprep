@@ -12,7 +12,7 @@ from rt_dataprep.convert import REASON_INTERNAL, REASON_OUTSIDE_ORG, ConvertAbor
 from rt_dataprep.convert import REASON_LOCKED as CONVERT_REASON_LOCKED
 from rt_dataprep.manifest import MANIFEST_NAME, manifest
 from rt_dataprep.organize import REASON_INTERNAL as ORGANIZE_REASON_INTERNAL
-from rt_dataprep.organize import REASON_LOCKED, REASON_OUTSIDE_SRC, OrganizeAborted, organize
+from rt_dataprep.organize import REASON_LOCKED, REASON_OUTSIDE_ROOT, REASON_OUTSIDE_SRC, OrganizeAborted, organize
 from rt_dataprep.pool import MAX_WORKERS
 from rt_dataprep.preprocess import (
     REASON_AHE_OPTIONS,
@@ -63,10 +63,20 @@ def spacing_mm(text):
     return value
 
 
+class VersionAction(argparse.Action):
+    """--version, looked up only when asked: a source tree that is not installed has no package metadata (#351)."""
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, help="show program's version number and exit")
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f'{parser.prog} {version("rt-dataprep")}')  # stdout, as argparse's own version action
+        parser.exit()
+
+
 def main(argv=None):
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # Slurm's time limit ends a run like Ctrl-C: the report is still written (#348)
     parser = argparse.ArgumentParser(prog='rt_dataprep', description='Turn radiotherapy DICOM exports into ML-ready cases.')
-    parser.add_argument('--version', action='version', version=f'%(prog)s {version("rt-dataprep")}')
+    parser.add_argument('--version', action=VersionAction)
     commands = parser.add_subparsers(dest='command', required=True)
     sub = commands.add_parser('organize', help='sort an export tree into <patient>/plan_<n>/ folders, one per RTPLAN')
     sub.add_argument('src', help='export root, one folder per patient')
@@ -162,7 +172,7 @@ def main(argv=None):
             organize(args.src, args.out, workers=args.workers, overwrite=args.overwrite)
     except ValueError as exc:  # a fixed refusal text; any other ValueError is a bug, reported as below
         if str(exc) not in (REASON_OUTSIDE_ORG, REASON_OUTSIDE_INPUT, REASON_NO_STEPS, REASON_RESHAPE_CENTER, REASON_AHE_OPTIONS, REASON_HU_WINDOW,
-                            REASON_MASK_RETENTION_LIMIT, REASON_DOSE_RETAINED_LIMIT, REASON_OUTSIDE_SRC, REASON_INPUT_INSIDE_OUTPUT,
+                            REASON_MASK_RETENTION_LIMIT, REASON_DOSE_RETAINED_LIMIT, REASON_OUTSIDE_SRC, REASON_OUTSIDE_ROOT, REASON_INPUT_INSIDE_OUTPUT,
                             REASON_SIZE, REASON_NO_TRAIN, REASON_OVERLAP, REASON_EXISTS, REASON_COLUMNS, REASON_ROWS, REASON_LEGACY,
                             REASON_LOCKED, CONVERT_REASON_LOCKED, PREPROCESS_REASON_LOCKED):
             parser.exit(1, unexpected(exc))
