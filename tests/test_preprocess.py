@@ -28,7 +28,7 @@ from rt_dataprep.dicom_io import CaseRefused
 from rt_dataprep.preprocess import PreprocessSteps
 from skimage.exposure import equalize_adapthist
 
-FOUR_STEPS = PreprocessSteps(resample=True, rescale=True, harmonize_spacing=True, reshape=True)
+FOUR_STEPS = PreprocessSteps(initial_resample=True, rescale=True, final_resample=True, reshape=True)
 
 ROTATED = (0.8660254037844387, -0.5, 0.0, 0.5, 0.8660254037844387, 0.0, 0.0, 0.0, 1.0)  # 30 degrees about z
 QUARTER = (0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)  # 90 degrees about z: D @ (a, b, c) = (-b, a, c)
@@ -59,11 +59,17 @@ def centroid_mm(mask):
 
 def test_steps_defaults():
     steps = PreprocessSteps()
-    assert (steps.resample, steps.rescale, steps.harmonize_spacing, steps.reshape, steps.legacy_linear_masks) == (False,) * 5
+    assert (steps.initial_resample, steps.rescale, steps.final_resample, steps.reshape, steps.legacy_linear_masks) == (False,) * 5
     assert steps.hu_window is None
     assert steps.new_spacing == (1, 1, 1) and steps.final_spacing == (1.25, 1.25, 1.25) and steps.new_shape == (701, 701, 433)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        steps.resample = True
+        steps.initial_resample = True
+
+
+@pytest.mark.parametrize('old', ['resample', 'harmonize_spacing'])
+def test_the_old_step_field_names_fail_loudly(old):  # #350: neither is silently the other step
+    with pytest.raises(TypeError):
+        PreprocessSteps(**{old: True})
 
 
 def test_reference_grid_hand_computed():
@@ -252,7 +258,7 @@ def test_names_newest_step_first_and_geometric_prefixes_only_for_dose_and_masks(
     rescale = PreprocessSteps(rescale=True)
     assert pre.output_name('planning_ct.nii.gz', rescale, ct=True) == 'rescale_planning_ct.nii.gz'
     assert pre.output_name('dose.nii.gz', rescale) == 'dose.nii.gz' and pre.output_name('ptv.nii.gz', rescale) == 'ptv.nii.gz'
-    assert pre.output_name('dose.nii.gz', PreprocessSteps(harmonize_spacing=True)) == 'resample_dose.nii.gz'
+    assert pre.output_name('dose.nii.gz', PreprocessSteps(final_resample=True)) == 'resample_dose.nii.gz'
     assert pre.output_name('planning_ct.nii.gz', PreprocessSteps(), ct=True) == 'planning_ct.nii.gz'
 
 
@@ -693,11 +699,11 @@ def test_a_ct_shorter_than_one_output_voxel_refuses_the_plan_only(tmp_path):
 
 
 @pytest.mark.parametrize('resample', [False, True])  # True: 2 voxels after a 0.5 mm resample, none at 1.25 mm (#55)
-def test_a_ct_that_only_harmonize_spacing_would_empty_refuses(tmp_path, resample):
+def test_a_ct_that_only_final_resample_would_empty_refuses(tmp_path, resample):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     write_plan(converted, n=2, spacing=0.6, dose=None, masks={})  # 1.2 mm per axis: none at 1.25 mm
     # an axis at 1 voxel stays 1 (torchio), so only a finer initial spacing can survive it and then empty
-    report = pre.preprocess(converted, out, dataclasses.replace(SMALL, resample=resample, new_spacing=(0.5, 0.5, 0.5)))
+    report = pre.preprocess(converted, out, dataclasses.replace(SMALL, initial_resample=resample, new_spacing=(0.5, 0.5, 0.5)))
     assert (plan_row(report).outcome, plan_row(report).reason) == ('refused', pre.REASON_TOO_SMALL)
 
 
@@ -1298,7 +1304,7 @@ def conv_rows(folder):
 def test_mr_and_pt_intensities_are_not_rescaled_and_ct_is(tmp_path):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     write_study_tree(converted, series=(('CT', 1), ('MR', 1), ('PT', 1)))
-    steps = PreprocessSteps(resample=True, rescale=True)  # a resample to the grid it already has keeps the voxels
+    steps = PreprocessSteps(initial_resample=True, rescale=True)  # a resample to the grid it already has keeps the voxels
     pre.preprocess(converted, out, steps)
     study = out / 'SYNTHETICPTA' / 'study_1'
     assert sorted(p.name for p in study.iterdir()) == ['initialresample_series_MR_1.nii.gz', 'initialresample_series_PT_1.nii.gz',
@@ -1389,7 +1395,7 @@ NOT_A_VOLUME_IDS = ['2d', '4d', 'multi-component', 'complex']
 @pytest.mark.parametrize('image', NOT_A_VOLUME, ids=NOT_A_VOLUME_IDS)
 @pytest.mark.parametrize('series, bad, steps', [
     ((('CT', 1), ('MR', 1), ('PT', 1)), 'MR_1', SMALL),
-    ((('CT', 1), ('CT', 2)), 'CT_1', dataclasses.replace(SMALL, resample=False, harmonize_spacing=False, reshape=False)),
+    ((('CT', 1), ('CT', 2)), 'CT_1', dataclasses.replace(SMALL, initial_resample=False, final_resample=False, reshape=False)),
 ], ids=['mr-every-step', 'ct-rescale-only'])
 def test_a_study_series_that_is_not_a_3d_real_volume_is_refused_on_its_own_row(tmp_path, image, series, bad, steps):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
@@ -1568,7 +1574,7 @@ def test_plan_parquet_is_copied_byte_identical_on_a_non_geometric_run(tmp_path, 
     assert [(r['file'], r['kind'], r['retained']) for r in sf.read(done) if r['kind'] == 'plan'] == [(conv.PLAN_NAME, 'plan', '')]
 
 
-GEOMETRIC = [SMALL, PreprocessSteps(resample=True), PreprocessSteps(reshape=True, new_shape=(8, 8, 8))]
+GEOMETRIC = [SMALL, PreprocessSteps(initial_resample=True), PreprocessSteps(reshape=True, new_shape=(8, 8, 8))]
 
 
 @pytest.mark.parametrize('steps', GEOMETRIC, ids=['four_steps', 'resample', 'reshape'])
@@ -2246,7 +2252,7 @@ def reference_equalize(image):
 
 def reference_pipeline(image, steps):
     """initial resample -> clip -> rescale -> reference equalize -> final spacing -> reshape, each step on only when `steps` says so."""
-    if steps.resample:
+    if steps.initial_resample:
         image = pre.resample_to(image, steps.new_spacing)
     if steps.hu_window:
         image = sitk.Cast(sitk.Clamp(image, sitk.sitkFloat32, *steps.hu_window), sitk.sitkFloat32)
@@ -2255,7 +2261,7 @@ def reference_pipeline(image, steps):
     equalized = sitk.GetImageFromArray(reference_equalize(image))
     equalized.CopyInformation(image)
     image = equalized
-    if steps.harmonize_spacing:
+    if steps.final_resample:
         image = pre.resample_to(image, steps.final_spacing)
     if steps.reshape:
         image = pre.crop_or_pad(image, steps.new_shape, pre.minimum(image))
@@ -2970,7 +2976,7 @@ def test_a_retained_of_zero_alone_does_not_refuse_when_the_output_still_holds_vo
     # interpolation puts a quarter of it into the final center at 1.5
     single = np.zeros((12, 12, 12))
     single[6, 6, 7] = 1.0
-    steps = PreprocessSteps(harmonize_spacing=True, final_spacing=(1, 1, 1), reshape=True, new_shape=(4, 4, 4), allow_crop=True)
+    steps = PreprocessSteps(final_resample=True, final_spacing=(1, 1, 1), reshape=True, new_shape=(4, 4, 4), allow_crop=True)
     write_plan(tmp_path / 'converted', spacing=2.0, dose=single, masks={})
     report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', steps)
     assert (plan_row(report).outcome, plan_row(report).cropped) == ('preprocessed', 1)
@@ -2984,7 +2990,7 @@ def test_a_dose_that_resampling_empties_refuses_with_and_without_allow_crop(tmp_
     # 12 voxels at 1 mm into 5 mm voxels: the final centers (+-2.5 mm) are 2 mm from the one voxel at 0.5 mm, beyond linear reach
     single = np.zeros((12, 12, 12))
     single[6, 6, 6] = 1.0
-    steps = PreprocessSteps(harmonize_spacing=True, final_spacing=(5, 5, 5), allow_crop=allow_crop)
+    steps = PreprocessSteps(final_resample=True, final_spacing=(5, 5, 5), allow_crop=allow_crop)
     write_plan(tmp_path / 'converted', dose=single, masks={})
     report = pre.preprocess(tmp_path / 'converted', tmp_path / 'out', steps)
     assert (plan_row(report).outcome, plan_row(report).reason) == ('refused', pre.REASON_CROP)
@@ -3535,7 +3541,7 @@ WINDOWED_CT = f'huwindow_{conv.CT_NAME}'
 
 
 def test_output_name_puts_huwindow_between_rescale_and_initialresample_for_a_ct_only():
-    steps = PreprocessSteps(resample=True, rescale=True, hu_window=HU)
+    steps = PreprocessSteps(initial_resample=True, rescale=True, hu_window=HU)
     assert pre.output_name('planning_ct.nii.gz', steps, ct=True, image=True) == 'rescale_huwindow_initialresample_planning_ct.nii.gz'
     assert pre.output_name('series_MR_1.nii.gz', steps, ct=False, image=True) == 'initialresample_series_MR_1.nii.gz'
     assert pre.output_name('dose.nii.gz', steps) == 'initialresample_dose.nii.gz' and pre.output_name('planning_ct.nii.gz', PreprocessSteps(hu_window=HU)) == 'planning_ct.nii.gz'
@@ -3566,7 +3572,7 @@ def test_a_resampled_dose_and_masks_are_the_same_with_and_without_the_window(tmp
     names = ('dose.nii.gz', 'ptv.nii.gz', 'bladder.nii.gz')
     outputs = []
     for label, window in (('plain', None), ('windowed', HU)):
-        pre.preprocess(converted, tmp_path / label, PreprocessSteps(resample=True, hu_window=window))
+        pre.preprocess(converted, tmp_path / label, PreprocessSteps(initial_resample=True, hu_window=window))
         outputs.append([sitk.ReadImage(str(tmp_path / label / 'SYNTHETICPTA' / 'plan_1' / f'initialresample_{n}')) for n in names])
     assert names[0] == conv.DOSE_NAME
     for plain, windowed in zip(*outputs, strict=True):
@@ -3577,7 +3583,7 @@ def test_a_resampled_dose_and_masks_are_the_same_with_and_without_the_window(tmp
 def test_ac2_initial_resample_then_window_then_rescale_matches_the_reference(tmp_path):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     folder, _ = write_plan(converted, spacing=1.5)
-    steps = PreprocessSteps(resample=True, rescale=True, hu_window=(-500.0, 100.0))
+    steps = PreprocessSteps(initial_resample=True, rescale=True, hu_window=(-500.0, 100.0))
     pre.preprocess(converted, out, steps)
     done = out / 'SYNTHETICPTA' / 'plan_1' / f'rescale_huwindow_initialresample_{conv.CT_NAME}'
     resampled = sitk.GetArrayFromImage(pre.resample_to(sitk.ReadImage(str(folder / conv.CT_NAME)), steps.new_spacing))
@@ -3598,9 +3604,9 @@ def test_ac3_a_study_ct_is_clipped_and_prefixed_while_mr_is_unchanged_and_with_t
     converted, out, plain = tmp_path / 'converted', tmp_path / 'out', tmp_path / 'plain'
     write_study_tree(converted)  # the CT ramp is -500..-490, the MR 300..310
     window = (-497.0, -493.0)
-    steps = PreprocessSteps(resample=True, hu_window=window)
+    steps = PreprocessSteps(initial_resample=True, hu_window=window)
     pre.preprocess(converted, out, steps)
-    pre.preprocess(converted, plain, PreprocessSteps(resample=True))
+    pre.preprocess(converted, plain, PreprocessSteps(initial_resample=True))
     study, base = out / 'SYNTHETICPTA' / 'study_1', plain / 'SYNTHETICPTA' / 'study_1'
     assert sorted(p.name for p in study.iterdir()) == ['huwindow_initialresample_series_CT_1.nii.gz', 'initialresample_series_MR_1.nii.gz', 'series.json']
     ct, unclipped = (sitk.GetArrayFromImage(sitk.ReadImage(str(d / n))) for d, n in ((study, 'huwindow_initialresample_series_CT_1.nii.gz'), (base, 'initialresample_series_CT_1.nii.gz')))
@@ -3753,7 +3759,7 @@ def test_the_output_plan_table_indexes_the_isocenter_within_half_a_voxel_of_the_
 
 
 def test_isocenter_centers_on_the_grid_entering_reshape_not_the_native_one(tmp_path):
-    steps = PreprocessSteps(resample=True, reshape=True, new_shape=CENTERED_SHAPE, reshape_center='isocenter')  # 1 mm: the grid is (10, 20, 28)
+    steps = PreprocessSteps(initial_resample=True, reshape=True, new_shape=CENTERED_SHAPE, reshape_center='isocenter')  # 1 mm: the grid is (10, 20, 28)
     got = []
     for center in ('isocenter', 'image'):
         _, done, _ = run_centered(tmp_path, dataclasses.replace(steps, reshape_center=center), [('plan', [ISO])], name=center)
