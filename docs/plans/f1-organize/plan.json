@@ -30,7 +30,7 @@
         "tests/synthetic_dicom.py is ported from /home/dominic/Repositories/rnt_transformer/tests/synthetic_dicom.py and additionally accepts patient_id= on every writer, study_uid=, series_date=, series_time=, manufacturer_model_name= and image_type= where the CT/RT writers need them, plan_date=/plan_time= on write_rtplan, plus write_reg(path, study_uid, other_study_uid, ...) emitting StudiesContainingOtherReferencedInstancesSequence",
         "dicom_io.read_header(path) returns a pydicom Dataset without pixel data and emits no warnings and no pydicom log records even for a file with invalid VR values (tested with warnings recorded and caplog, asserting both empty; per vault note pydicom-validates-lazily-on-first-tag-access, force every element conversion inside the quiet block)",
         "dicom_io.read_header raises OSError for a non-DICOM file",
-        "dicom_io.sanitize_path_component ported from /home/dominic/Repositories/DICOM_Transport/src/common.py with its behaviour; '../evil' and 'a/b' each reduce to one safe component",
+        "dicom_io.sanitize_path_component ported from /home/dominic/Repositories/DICOM_Transport/src/common.py with its behavior; '../evil' and 'a/b' each reduce to one safe component",
         "README.md states the package purpose, install (uv), the PHI rules and the hook install line from .githooks/pre-commit"
       ]
     },

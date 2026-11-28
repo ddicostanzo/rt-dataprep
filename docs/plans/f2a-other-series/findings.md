@@ -152,7 +152,7 @@ frame_none test label overstates; %.10g may print -0.
   `convert: N plan rows (c converted, r refused, s skipped), N images rows, N patient rows (r refused, s skipped)`.
 - convert.py calls `ser.read_series` etc. through the module (`from rt_dataprep import series as ser`), so a test can patch them;
   `DIRECTION_ATOL` is imported from series.py (the convert.py definition is gone). No try/except in placement.
-- DEVIATION (needed, same precedent as task-05): eight tests (nine cases) in tests/test_convert.py asserted PR 1 behaviour that this task changes
+- DEVIATION (needed, same precedent as task-05): eight tests (nine cases) in tests/test_convert.py asserted PR 1 behavior that this task changes
   by design (a refused plan's CT, or a second CT in a plan folder, now lands in images/ with an images row; a CT in misc_files/ makes
   a plan-less patient convert). Restated, assertions only: test_two_ct_series_the_rtstruct_reference_is_planning_ct,
   test_a2_8_missing_rtstruct_refuses_and_leaves_nothing, test_header_missing_a_tag_the_path_reads_refuses_that_plan_and_the_run_continues,
