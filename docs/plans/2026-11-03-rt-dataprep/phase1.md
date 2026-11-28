@@ -115,7 +115,7 @@ Steps, for each `<patient>/plan_<n>/`:
      written as `<SourceApplicatorID letters>.nii.gz`, a **text** file of contour points (`np.savetxt`,
      `fmt='%.4f'`), which keeps rnt's `np.loadtxt` working.
 5. **Preprocess** (`preprocess.py`, SimpleITK only). Steps run in the legacy order: initial resample (linear) →
-   rescale `(HU+1024)/4096` → norm → AHE → final spacing → reshape. Reshape is a centred crop/pad: `RegionOfInterest`
+   rescale `(HU+1024)/4096` → norm → AHE → final spacing → reshape. Reshape is a centered crop/pad: `RegionOfInterest`
    followed by `ConstantPad`, with the CT padded by its minimum and dose/masks padded by 0. Dose follows the CT grid.
    Masks are resampled **once**, onto the final CT, using nearest neighbour (linear when `legacy_linear_masks`).
    This happens whenever any geometric step is on, which fixes the legacy bug where masks were only resampled when
@@ -187,7 +187,7 @@ aggregate counts only, with no identifiers. Run on N ≥ 20 fractions. Pass crit
   assumed a native-grid CT equal to `ct.nii.gz`, which cannot be.)
 
 - **Grids differ in practice (radonc-phgpu subset, 2026-11-05).** The pooled `ct.nii.gz` is 320 x 320 x 256 at
-  1.25 mm. Its crop is centred per patient, with x/y shifts of up to about 100 mm against a centred crop, and its grid
+  1.25 mm. Its crop is centered per patient, with x/y shifts of up to about 100 mm against a centered crop, and its grid
   is offset from ours by a fraction of a voxel (.5 or .31). So exact-grid criteria cannot pass. `parity.py` then
   resamples the new image linearly onto each legacy grid and compares the voxels both cover (`resampled_` keys: CT max
   and 99th-percentile abs diff and r, Dice per structure, dose). These are information for the owner to judge, not

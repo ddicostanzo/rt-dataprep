@@ -35,7 +35,7 @@ Files: src/rt_dataprep/preprocess.py, tests/test_preprocess.py (tests/test_serie
   (`conv.REPORT_NAME`, via convert's `report()` helper); no test_series test reads preprocess_report.csv. Left unchanged, like test_convert.py:481.
 - Pinned preprocess report assertions changed in tests/test_preprocess.py: header, and the five `dict(...)` row equalities.
   Task-01 tests that expected a blank `retained` on plan rows now expect '1.0' on dose/mask rows (SMALL cuts nothing).
-- Test geometry gotcha: FOUR_STEPS' final grid (1.25 mm voxels) puts the native centres exactly on the +-0.5 index ties; the new
+- Test geometry gotcha: FOUR_STEPS' final grid (1.25 mm voxels) puts the native centers exactly on the +-0.5 index ties; the new
   cropping tests use reshape-only `CUT` (12^3 -> 6^3, native indices 3..8 kept, no ties). A dose that survives with retained 0.0
   needs native 2 mm voxels, final 1 mm (linear leak into the grid); a dose that resampling empties: final_spacing 5 mm with one native voxel.
 

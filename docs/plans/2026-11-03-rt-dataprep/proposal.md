@@ -123,7 +123,7 @@ step's prefix goes first.
 The RNT training files (`reshape_resample_ahe_rescale_initialresample_planning_ct`) were produced with `resample`,
 `rescale`, `ahe` and `reshape` all set to True.
 
-**Behaviour that parity depends on:**
+**Behavior that parity depends on:**
 - Structure masks are made on the native CT grid and resampled once onto the final CT. The interpolation is
   **linear**, because `is_label_map` is never passed. That means legacy masks hold fractional values, not
   {0, 1}. Masks are resampled only when `resample=True`.
@@ -167,7 +167,7 @@ The RNT training files (`reshape_resample_ahe_rescale_initialresample_planning_c
 4. Acceptance: on synthetic DICOM, produce a case folder that rnt's `per_fraction_dataframe` (npz layout) loads.
    On real data (OSC, not committed), regenerate `ct.nii.gz` and masks for N pooled fractions and pass
    `geometry_equal` plus a mask Dice ≥ threshold against the legacy files.
-5. Switch rnt_transformer to import from the package (rtdose, frame, dvh, read_folder), with no change in behaviour.
+5. Switch rnt_transformer to import from the package (rtdose, frame, dvh, read_folder), with no change in behavior.
    Existing tests are the guard.
 
 ## Deferred
