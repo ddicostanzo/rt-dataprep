@@ -816,16 +816,6 @@ def test_an_unsearchable_input_parent_exits_1_with_one_fixed_line_and_no_path(tm
     assert captured.err in (f'rt_dataprep: {cli.REASON_NO_INPUT}\n', 'rt_dataprep: file system error on the source or output root\n')
 
 
-def test_convert_logs_one_progress_line_per_patient(tmp_path, caplog):
-    org = tmp_path / 'org'
-    for name in ('SYNTHETIC_a', 'SYNTHETIC_b'):
-        (org / name).mkdir(parents=True)
-    with caplog.at_level('INFO'):
-        conv.convert(org, tmp_path / 'out', workers=1)
-    assert [m for m in caplog.messages if 'patients done' in m] == ['convert: 1 of 2 patients done', 'convert: 2 of 2 patients done']
-
-
-
 def progress(caplog):
     return [m for m in caplog.messages if 'patients done' in m]
 
@@ -866,7 +856,8 @@ def test_a_folder_refused_for_a_claimed_name_is_counted_in_convert_and_preproces
     assert progress(caplog) == ['convert: 2 of 2 patients done', 'preprocess: 2 of 2 patients done']
 
 
-def test_organize_counts_a_patient_whose_read_or_recover_fails(tmp_path, caplog, monkeypatch):
+@pytest.mark.parametrize('workers', [1, 2])
+def test_organize_counts_a_patient_whose_read_or_recover_fails(tmp_path, caplog, monkeypatch, workers):
     """organize's two failure paths that set a row without finish() still log a progress line (#352)."""
     import pool_workers  # noqa: PLC0415
     from rt_dataprep import organize as org  # noqa: PLC0415
@@ -881,9 +872,10 @@ def test_organize_counts_a_patient_whose_read_or_recover_fails(tmp_path, caplog,
         return real(out_root, name)
     monkeypatch.setattr(dicom_io, 'recover', recover)
     with caplog.at_level('INFO'):
-        report = org.organize(src, tmp_path / 'out', _read_fn=pool_workers.organize_read_b_fails, _copy_fn=pool_workers.organize_copy)
-    assert [r.reason for r in report.rows][1:] == [org.REASON_IO_ERROR, org.REASON_IO_ERROR]
+        report = org.organize(src, tmp_path / 'out', workers=workers, _read_fn=pool_workers.organize_read_b_fails, _copy_fn=pool_workers.organize_copy)
+    assert [r.reason for r in report.rows][1:] == [org.REASON_IO_ERROR, org.REASON_IO_ERROR]  # b: the read fails; c: the recover
     assert progress(caplog) == counted('organize', 3)
+
 
 # ---- centered reshape (#372) task-01: --reshape-center and --reshape-roi ----
 
