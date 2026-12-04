@@ -17,6 +17,8 @@ import SimpleITK as sitk
 
 from rt_dataprep.dicom_io import CaseRefused, quiet_call
 
+DicomReaderWriter = None  # imported by build_masks on first use: DicomRTTool (pandas, scipy) adds 0.4 s to every command's startup (#349)
+
 SUFFIX = '.nii.gz'  # also on the applicator text files: numpy gzips by the suffix
 
 REASON_ROI_NAMES = 'ROI names give an empty or clashing output file name'
@@ -129,6 +131,9 @@ def build_masks(kept, ct_paths, struct_path, struct_series_uid, ct_series_uid, c
     """
     if not kept:
         return {}
+    global DicomReaderWriter  # noqa: PLW0603 (a test seam: tests replace masks.DicomReaderWriter)
+    if DicomReaderWriter is None:  # outside quiet_call: a broken install stops the run, it is no patient's refusal
+        from DicomRTTool import DicomReaderWriter  # noqa: PLC0415
     scratch = tempfile.mkdtemp(prefix='.rttool.', dir=scratch_parent)
     try:
         for path in ct_paths:
@@ -170,13 +175,7 @@ def _place_struct(source, target, numbers):
         _link_or_copy(source, target)
 
 
-DicomReaderWriter = None  # imported on first use: DicomRTTool (pandas, scipy) adds 0.4 s to every command's startup (#349)
-
-
 def _run(folder, names, ct_series_uid):
-    global DicomReaderWriter  # noqa: PLW0603 (a test seam: tests replace masks.DicomReaderWriter)
-    if DicomReaderWriter is None:
-        from DicomRTTool import DicomReaderWriter  # noqa: PLC0415
     reader = DicomReaderWriter(arg_max=False, verbose=False)
     reader.walk_through_folders(folder)
     reader.set_contour_names_and_associations(contour_names=names)
