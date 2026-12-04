@@ -19,6 +19,7 @@ import numpy as np
 import pydicom
 import pyarrow as pa
 import pyarrow.parquet as pq
+import lock_holder
 import pytest
 import series_files as sf
 import SimpleITK as sitk
@@ -1214,6 +1215,32 @@ class NoNumber:
 
     def __rsub__(self, other):
         raise TypeError('SYNTHETIC_no subtraction')
+
+
+def test_the_lock_is_released_after_the_run_aborts(tree, monkeypatch):
+    org, out = tree
+    make_plan(org / PID / 'plan_1', doses=[dose_spec(10, 'PLAN')])
+    monkeypatch.setattr(conv, '_check_dose_header', lambda ds, ct_frame_uid: [NoNumber() for _ in range(SHAPE[0])])
+    with pytest.raises(conv.ConvertAborted) as caught:  # kept: its traceback holds the run's frame, so a lock never closed stays held
+        conv.convert(org, out)
+    assert caught.value is not None and lock_holder.is_free(out / conv.LOCK_NAME)  # a subprocess: an in-process re-lock passes even when the lock was kept
+
+
+def test_a_failed_copy_into_a_second_folder_refuses_the_patient_and_leaves_no_folder(tree, monkeypatch):
+    org, out = tree
+    plan = make_plan(org / PID / 'plan_1')
+    sd.write_ct_series(plan['folder'], np.full((3, 5, 6), 7), spacing=SPACING, origin=ORIGIN, patient_id=PID, prefix='other',
+                       modality='MR', frame_uid=plan['ct']['frame_uid'])  # a series on the plan's frame: written to the plan folder and the study folder
+    real = shutil.copyfile
+
+    def fail_series_copy(source, destination, **kwargs):  # only the series' copy: the report writer copies too
+        if Path(source).name.startswith('series_'):
+            raise OSError(f'disk full copying {source} for {PID}')
+        return real(source, destination, **kwargs)
+    monkeypatch.setattr(shutil, 'copyfile', fail_series_copy)
+    rows = conv.convert(org, out).rows
+    only_io_error_row(out, rows)
+    assert listing(out) == [conv.REPORT_NAME]  # no patient folder, no .partial or .old
 
 
 def test_a_type_error_in_the_dose_arithmetic_aborts_the_run_and_is_no_unreadable_dose(tree, monkeypatch):

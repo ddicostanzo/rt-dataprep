@@ -16,6 +16,7 @@ import weakref
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import lock_holder
 import pytest
 import series_files as sf
 import SimpleITK as sitk
@@ -981,6 +982,18 @@ def test_a_compute_failure_aborts_with_a_flushed_report_and_nothing_chained(tmp_
     assert not issubclass(pre.PreprocessAborted, (ValueError, OSError))
     assert report_rows(out) == [dict(patient='SYNTHETICPTA', folder='', outcome='refused', reason=pre.REASON_INTERNAL, files='', skipped_series='0', cropped='')]
     assert listing(out) == ['preprocess_report.csv']  # no partial, and the next patient was not started
+
+
+def test_the_lock_is_released_after_the_run_aborts(tmp_path, monkeypatch):
+    converted, out = tmp_path / 'converted', tmp_path / 'out'
+    write_plan(converted)
+
+    def boom(image, spacing):
+        raise RuntimeError('SYNTHETIC_boom')
+    monkeypatch.setattr(pre, 'resample_to', boom)
+    with pytest.raises(pre.PreprocessAborted) as caught:  # kept: its traceback holds the run's frame, so a lock never closed stays held
+        pre.preprocess(converted, out, SMALL)
+    assert caught.value is not None and lock_holder.is_free(out / pre.LOCK_NAME)  # a subprocess: an in-process re-lock passes even when the lock was kept
 
 
 def test_running_out_of_memory_reading_a_nifti_aborts_instead_of_refusing_the_plan(tmp_path, monkeypatch):
