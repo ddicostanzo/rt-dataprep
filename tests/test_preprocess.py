@@ -3931,11 +3931,10 @@ def test_roi_centers_on_the_centroid_of_the_mask_not_the_middle_of_its_bounding_
 
 @pytest.mark.parametrize(('names', 'masks'), [
     (('ptv_missing', 'PTV'), {'ptv': BLOCK, 'bladder': FAR_BLOCK}),  # the first name matches nothing; PTV matches ptv ignoring case
-    (('PTV',), {'ptv': FAR_BLOCK, 'PTV': BLOCK}),  # an exact match wins over an earlier case-insensitive one
-    (('PTV',), {'Ptv': BLOCK, 'pTV': FAR_BLOCK}),  # no exact match: the first in series.json order
+    pytest.param(('PTV',), {'ptv': FAR_BLOCK, 'PTV': BLOCK}, marks=CASE_SENSITIVE),  # an exact match wins over an earlier case-insensitive one
+    pytest.param(('PTV',), {'Ptv': BLOCK, 'pTV': FAR_BLOCK}, marks=CASE_SENSITIVE),  # no exact match: the first in series.json order
     (('bladder', 'PTV'), {'PTV': FAR_BLOCK, 'bladder': BLOCK}),  # the first name that matches decides
 ], ids=['missing_name_then_case_insensitive', 'exact_wins', 'first_case_insensitive', 'first_name_wins'])
-@CASE_SENSITIVE
 def test_roi_names_pick_the_mask_exact_then_case_insensitive_in_name_order(tmp_path, names, masks):
     assert_marker_centered(tmp_path, [], dataclasses.replace(ROI, reshape_roi=names), masks=masks)
 

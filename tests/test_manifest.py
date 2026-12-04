@@ -503,7 +503,7 @@ def test_a_root_without_cases_gets_a_zero_byte_manifest_and_a_dated_copy(tmp_pat
     assert all((root / name).stat().st_size == 0 for name in names)
 
 
-@posix_only('the fixture writes the ROI name, U+2028 included, as a file name')
+@posix_only('fails on Windows where the fixture writes a non-ASCII file name with SimpleITK; cause unconfirmed (#387)')
 def test_an_roi_name_with_u2028_stays_on_its_line_and_splits(tmp_path):
     root = tmp_path / 'converted'
     name = 'ptv boost'
