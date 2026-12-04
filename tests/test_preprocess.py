@@ -896,7 +896,7 @@ def test_an_oserror_while_writing_refuses_the_patient_and_removes_the_partial(tm
     assert listing(out) == ['SYNTHETICPTB', 'preprocess_report.csv']
 
 
-NOT_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason='root ignores file permissions')
+NOT_ROOT = pytest.mark.skipif(os.name != 'posix' or os.geteuid() == 0, reason='root ignores file permissions; Windows has no mode bits')
 UNREADABLE = ['forced', pytest.param('chmod', marks=NOT_ROOT)]
 
 

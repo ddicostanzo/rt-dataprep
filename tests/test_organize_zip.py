@@ -418,7 +418,10 @@ def test_no_member_name_or_path_reaches_a_log_a_message_or_a_chained_exception(f
 
 # === task-02: organize() reads the zips ======================================================================================
 
-import fcntl  # noqa: E402 (POSIX-only tests below)
+try:  # noqa: E402
+    import fcntl  # POSIX-only tests below
+except ImportError:  # Windows: those tests skip
+    fcntl = None
 import hashlib  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402

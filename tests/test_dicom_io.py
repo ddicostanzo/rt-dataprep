@@ -547,8 +547,8 @@ def test_recover_raises_and_keeps_the_old_folder_when_it_cannot_restore_it(tmp_p
 
 
 def test_publish_ignores_a_failed_delete_of_the_old_folder(tmp_path, caplog):
-    if os.geteuid() == 0:
-        pytest.skip('root ignores directory permissions')
+    if os.name != 'posix' or os.geteuid() == 0:
+        pytest.skip('root ignores directory permissions; Windows has no mode bits')
     root = _scene(tmp_path, {'locked/a.bin': b'SYNTHETIC_old'}, partial=NEW)
     (root / NAME / 'locked').chmod(0o500)  # r-x: its file cannot be unlinked
     before = _others(root)

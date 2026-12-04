@@ -665,7 +665,7 @@ def test_hidden_folders_are_not_walked(tree):
     assert [(r.patient, r.outcome) for r in rows] == [(PID, org.OUTCOME_ORGANIZED)]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason='root lists any folder')
+@pytest.mark.skipif(os.name != 'posix' or os.geteuid() == 0, reason='root lists any folder; Windows has no mode bits')
 def test_an_unlistable_subfolder_refuses_the_patient(tree):
     src, out = tree
     planning_study(src / PID / 'a')

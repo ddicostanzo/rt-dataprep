@@ -11,7 +11,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # every commit on main keeps its result
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
