@@ -140,6 +140,13 @@ def organize_read_a_exits(folder, *args, **kwargs):
     return organize_read(folder)
 
 
+def organize_read_b_fails(folder, *args, **kwargs):
+    """Folder 'b' raises OSError (a failure row, the run goes on); any other folder reads normally."""
+    if Path(folder).name == 'b':
+        raise OSError('SYNTHETIC_unreadable')
+    return organize_read(folder)
+
+
 def organize_copy(folder, *args, **kwargs):
     _raise_for(folder)
     return 0.0, None  # copy seconds, status

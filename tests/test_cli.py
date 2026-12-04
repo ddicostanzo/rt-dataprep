@@ -825,6 +825,66 @@ def test_convert_logs_one_progress_line_per_patient(tmp_path, caplog):
     assert [m for m in caplog.messages if 'patients done' in m] == ['convert: 1 of 2 patients done', 'convert: 2 of 2 patients done']
 
 
+
+def progress(caplog):
+    return [m for m in caplog.messages if 'patients done' in m]
+
+
+def counted(stage, n):
+    return [f'{stage}: {k} of {n} patients done' for k in range(1, n + 1)]
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_every_stage_counts_every_patient_folder(tmp_path, caplog, workers):
+    """One progress line per patient folder, M = every folder, for each stage and pool size (#352)."""
+    import pool_workers  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    src, org_root, conv_root = tmp_path / 'src', tmp_path / 'org', tmp_path / 'conv'
+    for name in ('SYNTHETIC_a', 'SYNTHETIC_b', 'SYNTHETIC_c'):
+        (src / name).mkdir(parents=True)
+        (org_root / name).mkdir(parents=True)
+    write_plan(conv_root, patient='SYNTHETICPTA')
+    write_plan(conv_root, patient='SYNTHETICPTB')
+    with caplog.at_level('INFO'):
+        org.organize(src, tmp_path / 'out', workers=workers, _read_fn=pool_workers.organize_read, _copy_fn=pool_workers.organize_copy)
+        conv.convert(org_root, tmp_path / 'converted', workers=workers)
+        pre.preprocess(conv_root, tmp_path / 'pre', SMALL, workers=workers)
+    assert progress(caplog) == counted('organize', 3) + counted('convert', 3) + counted('preprocess', 2)
+
+
+@pytest.mark.skipif(sys.platform in ('win32', 'darwin'), reason='needs a case-sensitive file system')
+def test_a_folder_refused_for_a_claimed_name_is_counted_in_convert_and_preprocess(tmp_path, caplog):
+    org_root, conv_root = tmp_path / 'org', tmp_path / 'conv'
+    for name in ('SYNTHETIC_a', 'SYNTHETIC_A'):
+        (org_root / name).mkdir(parents=True)
+    write_plan(conv_root, patient='SYNTHETICPTA')
+    write_plan(conv_root, patient='syntheticpta')
+    with caplog.at_level('INFO'):
+        conv.convert(org_root, tmp_path / 'converted', overwrite=True)
+        pre.preprocess(conv_root, tmp_path / 'pre', SMALL, overwrite=True)
+    # the refused repeat is done before any dispatch: the one dispatched patient's line already reads M of M
+    assert progress(caplog) == ['convert: 2 of 2 patients done', 'preprocess: 2 of 2 patients done']
+
+
+def test_organize_counts_a_patient_whose_read_or_recover_fails(tmp_path, caplog, monkeypatch):
+    """organize's two failure paths that set a row without finish() still log a progress line (#352)."""
+    import pool_workers  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    src = tmp_path / 'src'
+    for name in ('a', 'b', 'c'):
+        (src / name).mkdir(parents=True)
+    real = dicom_io.recover
+
+    def recover(out_root, name):
+        if name == 'c':
+            raise OSError('SYNTHETIC_recover')
+        return real(out_root, name)
+    monkeypatch.setattr(dicom_io, 'recover', recover)
+    with caplog.at_level('INFO'):
+        report = org.organize(src, tmp_path / 'out', _read_fn=pool_workers.organize_read_b_fails, _copy_fn=pool_workers.organize_copy)
+    assert [r.reason for r in report.rows][1:] == [org.REASON_IO_ERROR, org.REASON_IO_ERROR]
+    assert progress(caplog) == counted('organize', 3)
+
 # ---- centered reshape (#372) task-01: --reshape-center and --reshape-roi ----
 
 @pytest.mark.parametrize('argv, fields', [
