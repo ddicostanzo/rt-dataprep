@@ -17,6 +17,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import lock_holder
+from marks import CASE_SENSITIVE, posix_only
 import pytest
 import series_files as sf
 import SimpleITK as sitk
@@ -984,6 +985,7 @@ def test_a_compute_failure_aborts_with_a_flushed_report_and_nothing_chained(tmp_
     assert listing(out) == ['preprocess_report.csv']  # no partial, and the next patient was not started
 
 
+@posix_only('Windows takes no output-root lock')
 def test_the_lock_is_released_after_the_run_aborts(tmp_path, monkeypatch):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     write_plan(converted)
@@ -2615,6 +2617,7 @@ def test_overwrite_keeps_the_old_folder_of_a_patient_without_cases(tmp_path, cap
     assert any(m.endswith('; 0 replaced, 1 kept') for m in caplog.messages)
 
 
+@CASE_SENSITIVE
 def test_overwrite_refuses_a_second_folder_whose_name_differs_only_in_case(tmp_path):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     write_plan(converted)
@@ -2631,6 +2634,7 @@ def test_overwrite_refuses_a_second_folder_whose_name_differs_only_in_case(tmp_p
     assert no_hidden(out) == [canary.name] and (canary / 'keep.txt').read_text() == 'keep' and not (out / 'syntheticpta').exists()
 
 
+@CASE_SENSITIVE
 def test_without_overwrite_names_differing_in_case_are_both_built_as_today(tmp_path):
     converted, out = tmp_path / 'converted', tmp_path / 'out'
     write_plan(converted)
@@ -2720,6 +2724,7 @@ def test_auto_workers_never_size_when_every_patient_is_skipped(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize('workers', [1, 2])
+@CASE_SENSITIVE
 def test_under_overwrite_a_case_repeat_is_refused_by_the_parent_and_the_first_in_sorted_order_wins(tmp_path, workers):
     converted = tmp_path / 'converted'
     three_patients(converted, ('SYNTHETICPTA', 'syntheticpta', 'SYNTHETICPTC'))  # sorted: ...PTA, ...PTC, syntheticpta
@@ -2730,6 +2735,7 @@ def test_under_overwrite_a_case_repeat_is_refused_by_the_parent_and_the_first_in
     assert not (tmp_path / 'out' / 'syntheticpta').exists()
 
 
+@CASE_SENSITIVE
 def test_without_overwrite_a_case_repeat_is_held_and_the_rows_equal_those_of_one_process(tmp_path):
     converted = tmp_path / 'converted'
     three_patients(converted, ('SYNTHETICPTA', 'syntheticpta', 'SYNTHETICPTC'))
@@ -2739,6 +2745,7 @@ def test_without_overwrite_a_case_repeat_is_held_and_the_rows_equal_those_of_one
     assert [r[0] for r in one if r[1] == 'plan_1'] == ['SYNTHETICPTA', 'SYNTHETICPTC', 'syntheticpta']  # the repeat ran, as today
 
 
+@CASE_SENSITIVE
 def test_a_case_repeat_starts_only_after_its_twin_ends(tmp_path):
     import pool_workers
     converted = tmp_path / 'converted'
@@ -3928,6 +3935,7 @@ def test_roi_centers_on_the_centroid_of_the_mask_not_the_middle_of_its_bounding_
     (('PTV',), {'Ptv': BLOCK, 'pTV': FAR_BLOCK}),  # no exact match: the first in series.json order
     (('bladder', 'PTV'), {'PTV': FAR_BLOCK, 'bladder': BLOCK}),  # the first name that matches decides
 ], ids=['missing_name_then_case_insensitive', 'exact_wins', 'first_case_insensitive', 'first_name_wins'])
+@CASE_SENSITIVE
 def test_roi_names_pick_the_mask_exact_then_case_insensitive_in_name_order(tmp_path, names, masks):
     assert_marker_centered(tmp_path, [], dataclasses.replace(ROI, reshape_roi=names), masks=masks)
 
