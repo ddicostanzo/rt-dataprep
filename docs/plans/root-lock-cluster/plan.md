@@ -23,7 +23,7 @@ Branch `fix/369-root-lock`. Lint with `uv run ruff check .` and test with `uv ru
 - **Commit gate:**
   - At most 5 staged files per commit. Split by task.
   - No added line may hold a dotted name whose last part starts with `_`. Tests use the repo's `getattr(module, '_name')` idiom.
-- **Red/green:** each new test must fail with its change reverted. Check this by restoring the file from a copy, not with `git checkout`/`stash`. For T2: hold one stage's lock name and run the other stage.
+- **Red/green:** each new test must fail with its change reverted (except the `open`-refused test, which pins today's behavior against a regression). Check this by restoring the file from a copy, not with `git checkout`/`stash`. For T2: hold one stage's lock name and run the other stage.
 - **Subprocess holder:**
   - One shared test helper starts `python -c` that opens the file with `'a'`, takes `lockf` `LOCK_EX`, prints `locked`, flushes, and sleeps.
   - The test reads that line before running the code under test. Always terminate and wait for the holder in a `finally`.
@@ -47,7 +47,7 @@ Branch `fix/369-root-lock`. Lint with `uv run ruff check .` and test with `uv ru
 
 ## T3 — tests deferred from #368's review
 - [ ] **Lock released after an abort.** After `ConvertAborted` (and after `PreprocessAborted`) in the test process, a subprocess takes the lock on the root with `lockf` `LOCK_NB`. The probe has to run in a subprocess: an in-process re-lock passes even when the lock wasn't released.
-- [ ] **Failed second-folder copy.** With `shutil.copyfile` failing only for a `series_*` destination (the report writer must not be affected) into a series' second folder (an `OSError` in `_place_series`), the patient's row is `refused` / `REASON_IO_ERROR`, and the root holds no partial or old folder.
+- [ ] **Failed second-folder copy.** With `shutil.copyfile` failing only for a `series_*` source (the destination is `_atomic`'s temp name; the report writer must not be affected) into a series' second folder (an `OSError` in `_place_series`), the patient's row is `refused` / `REASON_IO_ERROR`, and the root holds no partial or old folder.
 
 ## T4 — README
 - [ ] Lines 141-144 and 611:
