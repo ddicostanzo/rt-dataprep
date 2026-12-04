@@ -9,7 +9,7 @@ from pydicom.sequence import Sequence
 
 import synthetic_dicom as sd
 from rt_dataprep import metadata
-from rt_dataprep.dicom_io import read_header
+from rt_dataprep.dicom_io import _pydicom_quiet, read_header_core
 from rt_dataprep.metadata import ALL, IMAGES, RTDOSE, RTPLAN, RTSTRUCT, collect, keys, reg_keys
 
 # Every tag of the All group (patient_age comes from PatientAge). All values are synthetic.
@@ -52,13 +52,13 @@ def ct_heads(folder, n=1, modality='CT', per_slice=None, **tags):
     """n slice headers, written by the synthetic writer and read back the way convert reads them."""
     Path(folder).mkdir(exist_ok=True)
     series = sd.write_ct_series(folder, np.zeros((n, 2, 2)), modality=modality, per_slice=per_slice, tags=tags)
-    return [read_header(p) for p in series['paths']]
+    return [read_header_core(p) for p in series['paths']]
 
 
 def plan_head(folder, name='plan.dcm', **tags):
     Path(folder).mkdir(exist_ok=True)
     sd.write_rtplan(Path(folder) / name, sd.generate_uid(), [(0, 0, 0)], tags=tags)
-    return read_header(Path(folder) / name)
+    return read_header_core(Path(folder) / name)
 
 
 def plan_collect(tmp_path, **tags):
@@ -107,7 +107,7 @@ def test_struct_key_set_and_roi_lookup_by_number(tmp_path):
     path = tmp_path / 'struct.dcm'
     sd.write_rtstruct_rois(path, ct, rois, tags=dict(StructureSetLabel='SYNTHETIC_SET', StructureSetDate='20240105',
                                                     StructureSetTime='101515'))
-    head = read_header(path)
+    head = read_header_core(path)
     assert set(collect([head], (RTSTRUCT,), roi_number=3)) == set(keys(RTSTRUCT))
     assert collect([head], (RTSTRUCT,), roi_number=5) == dict(
         structure_set_label='SYNTHETIC_SET', structure_set_date='20240105', structure_set_time='101515',
@@ -122,7 +122,7 @@ def test_dose_key_set_and_two_files_with_different_type(tmp_path):
     paths = [tmp_path / 'a.dcm', tmp_path / 'b.dcm']
     sd.write_rtdose(paths[0], np.ones((1, 2, 2)), dose_type='PHYSICAL')
     sd.write_rtdose(paths[1], np.ones((1, 2, 2)), dose_type='EFFECTIVE')
-    heads = [read_header(p) for p in paths]
+    heads = [read_header_core(p) for p in paths]
     assert set(collect(heads, (RTDOSE,))) == set(keys(RTDOSE))
     assert collect(heads, (RTDOSE,)) == dict(dose_units='GY', dose_type={'distinct': ['PHYSICAL', 'EFFECTIVE']})
     assert collect(heads[:1], (RTDOSE,))['dose_type'] == 'PHYSICAL'
@@ -187,7 +187,7 @@ def test_numerically_equal_values_are_one_value_first_seen_text(tmp_path):
 
 
 def test_unparseable_number_falls_back_to_distinct():
-    # A DS or IS that does not parse cannot survive the real read (read_header refuses the file), so the branch is
+    # A DS or IS that does not parse cannot survive the real read (read_header_core refuses the file), so the branch is
     # exercised on the aggregator itself.
     assert metadata._aggregate([('abc', 'DS'), ('5', 'DS')], True) == {'distinct': ['abc', '5']}
     assert metadata._aggregate([('7', 'DS'), ('5', 'DS')], True) == {'min': '5', 'max': '7'}
@@ -299,7 +299,7 @@ def test_reg_keys_one_and_two_matrix_types(tmp_path):
     def reg(name, matrices):
         path = tmp_path / name
         sd.write_reg(path, sd.generate_uid(), sd.generate_uid(), tags=tags, registrations=[dict(matrices=matrices)])
-        return read_header(path)
+        return read_header_core(path)
 
     got = reg_keys(reg('two.dcm', [('RIGID', matrix), ('AFFINE', matrix), ('RIGID', matrix)]))
     assert got == dict(reg_type={'distinct': ['RIGID', 'AFFINE']}, reg_date='20240102', reg_time='111111',
@@ -308,7 +308,7 @@ def test_reg_keys_one_and_two_matrix_types(tmp_path):
     assert reg_keys(reg('one.dcm', [('RIGID', matrix)]))['reg_type'] == 'RIGID'
     bare = tmp_path / 'bare.dcm'
     sd.write_reg(bare, sd.generate_uid(), sd.generate_uid())  # no RegistrationSequence at all
-    assert reg_keys(read_header(bare)) == {}
+    assert reg_keys(read_header_core(bare)) == {}
 
 
 # ---- the per-key guard ----------------------------------------------------------------------------------------------
@@ -373,11 +373,12 @@ def test_collecting_emits_no_warning_and_no_log_record(tmp_path, caplog):
     plan = tmp_path / 'p'
     heads = ct_heads(tmp_path / 'c', 2, modality='PT', **ALL_TAGS, **IMAGES_TAGS)
     plan_header = plan_head(plan, **PLAN_TAGS)
+    with _pydicom_quiet():  # the caller holds the quiet block, as convert does
+        heads = [read_header_core(h.filename) for h in heads]
+        plan_header = read_header_core(plan_header.filename)
     caplog.clear()
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        heads = [read_header(h.filename) for h in heads]
-        plan_header = read_header(plan_header.filename)
         collect(heads, (ALL, IMAGES))
         collect([plan_header], (RTPLAN,))
         collect([plan_header], (RTSTRUCT, RTDOSE), roi_number=1)

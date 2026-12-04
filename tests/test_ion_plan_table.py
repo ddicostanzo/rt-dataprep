@@ -13,7 +13,7 @@ from pydicom.multival import MultiValue
 
 import synthetic_dicom as sd
 from rt_dataprep import ion_plan_table
-from rt_dataprep.dicom_io import CaseRefused, read_header
+from rt_dataprep.dicom_io import CaseRefused, read_header_core
 from rt_dataprep.ion_plan_table import ION_SCHEMA, REASON_ION_PLAN
 
 NAMES = [
@@ -40,7 +40,7 @@ def ct_image():
 def header_of(tmp_path, beams=None, **kwargs):
     path = tmp_path / 'plan.dcm'
     sd.write_pbs_rtplan(path, sd.generate_uid(), beams=beams, **kwargs)
-    return read_header(path)
+    return read_header_core(path)
 
 
 def rows_of(tmp_path, beams=None, ct=None, edit=None, **kwargs):
@@ -365,7 +365,7 @@ def test_plans_without_a_table_return_none_silently(tmp_path, caplog, name):
     path = tmp_path / 'p.dcm'
     NO_TABLE[name](path)
     caplog.set_level(0)
-    assert ion_plan_table.ion_plan_rows(read_header(path), ct_image()) is None
+    assert ion_plan_table.ion_plan_rows(read_header_core(path), ct_image()) is None
     assert caplog.records == []
 
 

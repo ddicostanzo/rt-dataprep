@@ -7,7 +7,7 @@ reads the pixels and sets origin, spacing and direction from those headers. Both
 logs or raises text that holds a path, UID, date or description. A file-system error on a slice (found by re-reading it with
 plain Python after a failed read) is the one exception that escapes: an OSError, the patient's I/O error.
 
-registration(ct_frame, series_frame, regs, headers_by_sop) says whether a series is registered to the planning CT and
+registration_reg(ct_frame, series_frame, regs, headers_by_sop) says whether a series is registered to the planning CT and
 gives its reg_matrix text (series frame -> CT frame). candidates(headers, exclude_models) picks the series and REGs of a
 patient from its headers.
 """
@@ -234,11 +234,6 @@ def registration_reg(ct_frame, series_frame, regs, headers_by_sop):
         if text is not None:
             return True, text, reg
     return False, '', None
-
-
-def registration(ct_frame, series_frame, regs, headers_by_sop):
-    """(registered, reg_matrix) of registration_reg(): the same results without the chosen REG."""
-    return registration_reg(ct_frame, series_frame, regs, headers_by_sop)[:2]
 
 
 IMAGE_MODALITIES = ('CT', 'MR', 'PT')

@@ -7,7 +7,7 @@ element); patient_age (a number) and slices (a count) are the only derived ones.
 tag that is missing or odd omits that key and never refuses a file or aborts a run. Nothing here logs, and no value goes
 into an exception message: the values are patient data.
 
-Headers come from dicom_io.read_header, which has already converted every element, so reading them here is silent.
+Headers come from dicom_io.read_header_core, which has already converted every element, so reading them here is silent.
 """
 import datetime
 import re
