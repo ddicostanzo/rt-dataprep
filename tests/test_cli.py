@@ -728,19 +728,22 @@ def test_a_second_organize_run_on_a_locked_root_exits_1_with_the_fixed_reason(tm
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='no flock')
-@pytest.mark.parametrize('command, flags', [('convert', []), ('preprocess', ['--rescale'])])
-def test_a_second_convert_or_preprocess_run_on_a_locked_root_exits_1_with_the_fixed_reason(tmp_path, command, flags):
+@pytest.mark.parametrize('command, flags, holder', [
+    ('convert', [], 'convert'), ('preprocess', ['--rescale'], 'preprocess'),
+    ('convert', [], 'preprocess'), ('preprocess', ['--rescale'], 'convert'),  # #369: the two stages share one lock
+])
+def test_a_second_convert_or_preprocess_run_on_a_locked_root_exits_1_with_the_fixed_reason(tmp_path, command, flags, holder):
     # #359: a second run's recover() would delete the partial folders the first run is writing
     import importlib  # noqa: PLC0415
-    stage = importlib.import_module(f'rt_dataprep.{command}')
+    stage, other = (importlib.import_module(f'rt_dataprep.{name}') for name in (command, holder))
     src, out = tmp_path / 'src', tmp_path / 'out'
     src.mkdir()
     out.mkdir()
-    holder = lock_holder.start(out / stage.LOCK_NAME)
+    process = lock_holder.start(out / other.LOCK_NAME)
     try:
         result = subprocess.run([sys.executable, '-m', 'rt_dataprep', command, str(src), str(out), *flags], capture_output=True, text=True)
     finally:
-        lock_holder.stop(holder)  # killed before the "again" run: the lock went with its holder
+        lock_holder.stop(process)  # killed before the "again" run: the lock went with its holder
     assert result.returncode == 1
     assert result.stderr == f'rt_dataprep: {stage.REASON_LOCKED}\n' and result.stdout == ''
     assert not (out / stage.REPORT_NAME).exists()

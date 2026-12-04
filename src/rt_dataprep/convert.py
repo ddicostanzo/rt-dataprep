@@ -50,8 +50,8 @@ PLAN_COLUMNS = ('rtplan_uid', 'rtplan_label', 'rtplan_date', 'fractions_planned'
 
 REASON_OUTSIDE_ORG = 'output root is the organized root or inside it'
 REASON_EXISTS = 'output folder already exists'
-REASON_LOCKED = 'another convert run holds the output root lock'
-LOCK_NAME = '.convert.lock'
+REASON_LOCKED = 'another convert or preprocess run holds the output root lock'
+LOCK_NAME = '.stage.lock'  # shared with preprocess: both recover() and write the one output root
 WARN_NO_LOCK = 'convert: the output root cannot be locked here; running without a lock'
 REASON_NAME_CLAIMED = 'another folder of this run already maps to this output name (case-insensitive)'
 REASON_NO_PLANS = 'patient folder holds no plan folder'
