@@ -211,7 +211,7 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
 
 def _lock_root(out_root):
     """
-    The open lock file, holding flock(LOCK_EX) while it stays open, or None where there is no flock (Windows, or a file system
+    The open lock file, holding a POSIX record lock (lockf LOCK_EX) while it stays open, or None where there is no lock (Windows, or a file system
     that refuses it: one fixed warning, and the caller must not sweep). ValueError(REASON_LOCKED) when another run holds it.
     """
     handle = dicom_io.lock_root(out_root, LOCK_NAME, REASON_LOCKED)
