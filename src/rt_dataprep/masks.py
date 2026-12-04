@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pydicom
 import SimpleITK as sitk
-from DicomRTTool import DicomReaderWriter
 
 from rt_dataprep.dicom_io import CaseRefused, quiet_call
 
@@ -171,7 +170,13 @@ def _place_struct(source, target, numbers):
         _link_or_copy(source, target)
 
 
+DicomReaderWriter = None  # imported on first use: DicomRTTool (pandas, scipy) adds 0.4 s to every command's startup (#349)
+
+
 def _run(folder, names, ct_series_uid):
+    global DicomReaderWriter  # noqa: PLW0603 (a test seam: tests replace masks.DicomReaderWriter)
+    if DicomReaderWriter is None:
+        from DicomRTTool import DicomReaderWriter  # noqa: PLC0415
     reader = DicomReaderWriter(arg_max=False, verbose=False)
     reader.walk_through_folders(folder)
     reader.set_contour_names_and_associations(contour_names=names)
