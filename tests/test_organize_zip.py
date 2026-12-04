@@ -874,6 +874,7 @@ def test_no_staging_is_left_after_a_two_process_run(tree):
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 3 and leftovers(out) == []
 
 
+@posix_only('Windows takes no output-root lock, so the next run does not sweep')
 def test_a_staging_parent_that_cannot_be_removed_logs_one_fixed_warning_with_a_count(tree, monkeypatch, caplog):
     src, out = tree
     planning_study(src / 'a')
