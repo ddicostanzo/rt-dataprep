@@ -1,5 +1,6 @@
 """convert (task-04): assemble, planning CT, dose, atomic plan folders, report. Every tree is synthetic and built in tmp_path."""
 import ast
+import copy
 import csv
 import errno
 import hashlib
@@ -195,6 +196,30 @@ def test_dose_two_beams_are_summed(tree):
 def test_beam_doses_that_do_not_name_each_treatment_beam_once_refuse_the_plan(tree, numbers):
     _, rows, _ = one_plan(tree, doses=[dose_spec(10, 'BEAM', beam_number=n) for n in numbers], **two_beams())
     assert (row_of(rows).outcome, row_of(rows).reason) == (conv.OUTCOME_REFUSED, conv.REASON_DOSE_RULE)
+
+
+def test_ion_beam_doses_are_summed_and_a_missing_one_refuses(tree):
+    """The IonBeamSequence half of the expected beams (#365): a PBS plan's BEAM doses must name its beams 1 and 2."""
+    _, rows, out = one_plan(tree, doses=[dose_spec(10, 'BEAM', beam_number=1), dose_spec(30, 'BEAM', beam_number=2)], plan_writer=sd.write_pbs_rtplan)
+    assert np.allclose(written_dose(rows, out), 40 * SCALING)
+    shutil.rmtree(out)
+    shutil.rmtree(tree[0] / PID)  # the first run's dose_1.dcm must not linger
+    _, rows, _ = one_plan(tree, doses=[dose_spec(10, 'BEAM', beam_number=1)], plan_writer=sd.write_pbs_rtplan)
+    assert (row_of(rows).outcome, row_of(rows).reason) == (conv.OUTCOME_REFUSED, conv.REASON_DOSE_RULE)
+
+
+def test_a_beam_dose_naming_several_plans_counts_only_this_plans_beam(tree):
+    """A ReferencedRTPlanSequence item for another plan does not add its beam to this plan's count (#365)."""
+    org, out = tree
+    plan = make_plan(org / PID / 'plan_1', doses=[dose_spec(10, 'BEAM', beam_number=1), dose_spec(30, 'BEAM', beam_number=2)], **two_beams())
+
+    def other_plan_too(ds):
+        other = copy.deepcopy(ds.ReferencedRTPlanSequence[0])
+        other.ReferencedSOPInstanceUID = sd.generate_uid()
+        other.ReferencedFractionGroupSequence[0].ReferencedBeamSequence[0].ReferencedBeamNumber = 2
+        ds.ReferencedRTPlanSequence.append(other)
+    edit(plan['folder'] / 'dose_0.dcm', other_plan_too)
+    assert np.allclose(written_dose(conv.convert(org, out).rows, out), 40 * SCALING)
 
 
 def test_a_setup_beam_needs_no_beam_dose(tree):
