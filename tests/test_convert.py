@@ -203,6 +203,7 @@ def test_ion_beam_doses_are_summed_and_a_missing_one_refuses(tree):
     _, rows, out = one_plan(tree, doses=[dose_spec(10, 'BEAM', beam_number=1), dose_spec(30, 'BEAM', beam_number=2)], plan_writer=sd.write_pbs_rtplan)
     assert np.allclose(written_dose(rows, out), 40 * SCALING)
     shutil.rmtree(out)
+    shutil.rmtree(tree[0] / PID)  # the first run's dose_1.dcm must not linger
     _, rows, _ = one_plan(tree, doses=[dose_spec(10, 'BEAM', beam_number=1)], plan_writer=sd.write_pbs_rtplan)
     assert (row_of(rows).outcome, row_of(rows).reason) == (conv.OUTCOME_REFUSED, conv.REASON_DOSE_RULE)
 
