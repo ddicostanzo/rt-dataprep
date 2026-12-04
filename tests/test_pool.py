@@ -7,8 +7,10 @@ import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pool_workers as w
+from marks import posix_only
 import pytest
 
 from rt_dataprep import pool
@@ -330,6 +332,7 @@ def test_per_stage_raisers_fail_on_the_chosen_folder_only(fn, workers, tmp_path)
     assert [isinstance(r, Failed) for _, r in delivered] == [False, True] and delivered[1][1] == Failed('RuntimeError')
 
 
+@posix_only('os.killpg: POSIX process groups')
 def test_a_real_ctrl_c_keeps_the_row_of_a_running_task_while_another_worker_is_idle(tmp_path):
     # A real SIGINT to the process group, as a terminal sends it: an idle worker must not die and break the pool.
     import signal
@@ -543,12 +546,11 @@ class Probe:
         class Usage:
             ru_maxrss = peak_kib
 
-        import resource
+        monkeypatch.setitem(sys.modules, 'resource', SimpleNamespace(getrusage=lambda who: Usage, RUSAGE_SELF=0))  # Windows has no resource
         monkeypatch.setattr(pool, 'run', spy)
         monkeypatch.setattr(pool, 'size_workers', sizer)
         monkeypatch.setattr(pool, 'available_ram', lambda root: available)
         monkeypatch.setattr(pool, 'usable_cpus', lambda: cpus)
-        monkeypatch.setattr(resource, 'getrusage', lambda who: Usage)
 
 
 def echo_tasks(n):

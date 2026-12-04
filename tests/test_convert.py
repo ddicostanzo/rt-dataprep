@@ -20,6 +20,7 @@ import pydicom
 import pyarrow as pa
 import pyarrow.parquet as pq
 import lock_holder
+from marks import CASE_SENSITIVE, posix_only
 import pytest
 import series_files as sf
 import SimpleITK as sitk
@@ -438,7 +439,7 @@ def test_refused_plan_leaves_no_folder_while_the_other_plans_are_written(tree):
     assert [(r.folder, r.outcome) for r in rows] == [('plan_1', 'converted'), ('plan_2', 'refused'), ('plan_3', 'converted'),
                                                       ('studies', 'converted'), ('study_1/series_CT_1', 'converted')]  # the refused plan's CT
     assert sorted(p.name for p in (out / PID).iterdir()) == ['plan_1', 'plan_3', 'study_1']
-    assert [p.name for p in out.iterdir() if p.name.startswith('.')] == [conv.LOCK_NAME]  # no partial or old folder left
+    assert [p.name for p in out.iterdir() if p.name.startswith('.')] == ([] if sys.platform == 'win32' else [conv.LOCK_NAME])  # no partial or old folder left; Windows takes no lock
 
 
 def test_plan_folders_are_read_in_numeric_order(tree):
@@ -871,6 +872,7 @@ def no_hidden(out):
     return [n for n in listing(out) if n.startswith('.')]
 
 
+@CASE_SENSITIVE
 def test_overwrite_without_the_flag_skips_and_treats_names_differing_in_case_as_today(tree):
     org, out = stale_output(tree)
     before = tree_hashes(out / PID)
@@ -987,6 +989,7 @@ def test_overwrite_keeps_the_old_folder_of_a_patient_without_plan_folders(tree, 
     assert any(m.endswith('; 0 replaced, 1 kept') for m in caplog.messages)
 
 
+@CASE_SENSITIVE
 def test_overwrite_refuses_a_second_folder_whose_name_differs_only_in_case(tree, tmp_path):
     org, out = tree
     make_plan(org / PID / 'plan_1')
@@ -1217,6 +1220,7 @@ class NoNumber:
         raise TypeError('SYNTHETIC_no subtraction')
 
 
+@posix_only('Windows takes no output-root lock')
 def test_the_lock_is_released_after_the_run_aborts(tree, monkeypatch):
     org, out = tree
     make_plan(org / PID / 'plan_1', doses=[dose_spec(10, 'PLAN')])
@@ -1570,6 +1574,7 @@ def test_two_patient_processes_write_the_same_files_and_rows_as_one(tree, tmp_pa
 
 
 @pytest.mark.parametrize('workers', [1, 2])
+@CASE_SENSITIVE
 def test_under_overwrite_a_case_repeat_is_refused_by_the_parent_and_the_first_in_sorted_order_wins(tree, tmp_path, workers):
     org, _ = tree
     three_patients(org, ('SYNTHETICPTA', 'syntheticpta', 'SYNTHETICPTC'))  # sorted: ...PTA, ...PTC, syntheticpta
@@ -1580,6 +1585,7 @@ def test_under_overwrite_a_case_repeat_is_refused_by_the_parent_and_the_first_in
     assert not (tmp_path / 'out' / 'syntheticpta').exists()
 
 
+@CASE_SENSITIVE
 def test_without_overwrite_a_case_repeat_is_held_and_the_rows_equal_those_of_one_process(tree, tmp_path):
     org, _ = tree
     three_patients(org, ('SYNTHETICPTA', 'syntheticpta', 'SYNTHETICPTC'))
@@ -1589,6 +1595,7 @@ def test_without_overwrite_a_case_repeat_is_held_and_the_rows_equal_those_of_one
     assert [r[0] for r in one if r[1] == 'plan_1'] == ['SYNTHETICPTA', 'SYNTHETICPTC', 'syntheticpta']  # the repeat ran, as today
 
 
+@CASE_SENSITIVE
 def test_a_case_repeat_starts_only_after_its_twin_ends(tmp_path, tree):
     import pool_workers
     org, _ = tree

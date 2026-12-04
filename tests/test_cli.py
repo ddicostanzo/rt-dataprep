@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import lock_holder
+from marks import posix_only
 import pytest
 import SimpleITK as sitk
 from test_convert import PID, hide_entries, make_plan
@@ -100,6 +101,7 @@ runpy.run_module('rt_dataprep', run_name='__main__')
 """
 
 
+@posix_only('os.killpg: POSIX process groups')
 def test_a_sigterm_mid_run_still_writes_the_report_of_what_was_done(tmp_path, org):
     import signal
     import time
@@ -715,6 +717,7 @@ def test_cli_cap_is_the_pools():
     assert cli.MAX_WORKERS is pool.MAX_WORKERS
 
 
+@posix_only('Windows takes no output-root lock')
 def test_a_second_organize_run_on_a_locked_root_exits_1_with_the_fixed_reason(tmp_path):
     from rt_dataprep import organize as org  # noqa: PLC0415
     src, out = tmp_path / 'src', tmp_path / 'out'

@@ -45,7 +45,7 @@ def interrupt(value):
 
 
 def die(value):
-    os.kill(os.getpid(), signal.SIGKILL)  # kills the worker process: BrokenProcessPool in the parent (never call it inline)
+    os.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))  # SIGTERM is TerminateProcess on Windows; kills the worker process: BrokenProcessPool in the parent (never call it inline)
 
 
 def die_after_marker(value, path):

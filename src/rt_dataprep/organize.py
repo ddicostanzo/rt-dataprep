@@ -189,7 +189,7 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
                              ([r.patient, r.plans, r.misc, r.unreadable, r.outcome, r.reason] for r in rows))
             finally:
                 dicom_io.remove_tree(staging_parent)
-                if os.path.lexists(staging_parent):  # remove_tree swallows its error; the next run's sweep retries
+                if os.path.lexists(staging_parent):  # remove_tree swallows its error; the next locked run's sweep retries (Windows never sweeps: #387)
                     try:
                         left = 1 + sum(1 for _ in staging_parent.rglob('*'))
                     except OSError:  # an unreadable leftover only changes the count

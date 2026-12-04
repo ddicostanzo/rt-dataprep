@@ -9,6 +9,7 @@ import zipfile
 import zlib
 
 import lock_holder
+from marks import posix_only
 import pytest
 
 from rt_dataprep import dicom_io
@@ -418,7 +419,10 @@ def test_no_member_name_or_path_reaches_a_log_a_message_or_a_chained_exception(f
 
 # === task-02: organize() reads the zips ======================================================================================
 
-import fcntl  # noqa: E402 (POSIX-only tests below)
+try:  # noqa: E402
+    import fcntl  # POSIX-only tests below
+except ImportError:  # Windows: those tests skip
+    fcntl = None
 import hashlib  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -870,6 +874,7 @@ def test_no_staging_is_left_after_a_two_process_run(tree):
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 3 and leftovers(out) == []
 
 
+@posix_only('Windows takes no output-root lock, so the next run does not sweep')
 def test_a_staging_parent_that_cannot_be_removed_logs_one_fixed_warning_with_a_count(tree, monkeypatch, caplog):
     src, out = tree
     planning_study(src / 'a')
@@ -936,6 +941,7 @@ def test_zipped_members_that_make_pydicom_warn_print_and_log_nothing(tree, capfd
 
 # --- AC16: the lock -----------------------------------------------------------------------------------------------------
 
+@posix_only('Windows takes no output-root lock')
 def test_a_second_run_on_a_locked_root_refuses_and_writes_no_report(tree):
     src, out = tree
     planning_study(src / 'a')
@@ -946,6 +952,7 @@ def test_a_second_run_on_a_locked_root_refuses_and_writes_no_report(tree):
     assert (out / org.REPORT_NAME).read_text() == 'live run' and leftovers(out) == []
 
 
+@posix_only('Windows takes no output-root lock')
 def test_the_lock_is_released_and_the_file_stays_after_a_run(tree):
     src, out = tree
     planning_study(src / 'a')
@@ -954,6 +961,7 @@ def test_the_lock_is_released_and_the_file_stays_after_a_run(tree):
     assert lock_holder.is_free(out / org.LOCK_NAME)  # a subprocess: a lock never conflicts with its own process
 
 
+@posix_only('Windows takes no output-root lock')
 def test_a_run_sweeps_the_leftover_staging_of_a_killed_run(tree):
     src, out = tree
     planning_study(src / 'a')
@@ -973,6 +981,7 @@ def test_the_sweep_keeps_the_old_and_partial_folders_of_a_patient_named_unzip(tr
     assert leftovers(out) == ['.unzip-x.old', '.unzip-x.partial']
 
 
+@posix_only('Windows takes no output-root lock')
 def test_a_file_system_without_locking_logs_one_fixed_warning_and_runs_unlocked_without_a_sweep(tree, monkeypatch, caplog):
     src, out = tree
     planning_study(src / 'a')
@@ -989,6 +998,7 @@ def test_a_file_system_without_locking_logs_one_fixed_warning_and_runs_unlocked_
     assert leftovers(out) == ['.unzip-live']
 
 
+@posix_only('Windows takes no output-root lock')
 def test_a_lock_refused_with_eacces_is_a_held_lock_not_an_unlocked_run(tree, monkeypatch):
     src, out = tree
     planning_study(src / 'a')
@@ -1001,6 +1011,7 @@ def test_a_lock_refused_with_eacces_is_a_held_lock_not_an_unlocked_run(tree, mon
         organize(src, out)
 
 
+@posix_only('Windows takes no output-root lock')
 def test_a_lock_file_that_cannot_be_opened_runs_unlocked_with_the_fixed_warning(tree, monkeypatch, caplog):
     src, out = tree
     planning_study(src / 'a')

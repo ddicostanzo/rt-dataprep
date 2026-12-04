@@ -1,7 +1,6 @@
 import ast
 import copy
 import inspect
-import resource
 import statistics
 import time
 
@@ -483,6 +482,7 @@ def test_ac14_full_size_vmat_case(tmp_path, monkeypatch):
         image = beam_volume.beam_mu(plan, rows, ct, 'HFS')
         walls.append(time.perf_counter() - start)
         if run == 0:  # before the reference runs, so its memory does not count
+            import resource  # noqa: PLC0415 (POSIX only: the module must import on Windows)
             peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
             print(f'\nAC14 new beam_mu wall {walls[0]:.1f} s, peak RSS {peak_mb:.0f} MB', flush=True)
     new = sitk.GetArrayFromImage(image)
