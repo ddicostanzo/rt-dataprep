@@ -138,7 +138,7 @@ extracted, a folder's zips may declare at most 16 GiB and 200,000 members in tot
 under their names inside the archive. When the folder also holds loose DICOM files, a zip that cannot be read is skipped,
 and a total over the cap skips every zip of the folder. Otherwise the folder is refused with `zip archives in the source folder exceed the size or member cap;
 nothing kept` or `a zip archive in the source folder cannot be read safely; nothing kept`. The summary line counts zips,
-zip members and skipped zips. On Linux and macOS a run holds `.organize.lock` in the output root, so a second run on the
+zip members and skipped zips. On Linux and macOS a run holds `.organize.lock` in the output root (a POSIX record lock; see "One writer per output root"), so a second run on the
 same root stops with `another organize run holds the output root lock`. Windows takes no lock; on a file system that
 refuses it a warning is logged and the run continues unlocked. A killed run's leftover `.unzip-*` folder is removed by the
 next locked run. An unlocked run (Windows, or no file locking) never sweeps them: they hold patient files, so delete any
@@ -608,7 +608,7 @@ uv run rt-dataprep convert /secure/organized /secure/converted --overwrite
   `--overwrite` output root), `manifest`, and `split`. `manifest.jsonl` and `splits.json` are not regenerated for you, and
   `split` still refuses changed content: once a root holds a `splits.json`, preprocess the new cohort into a fresh root
   rather than overwriting that one.
-- **One writer per output root.** `--overwrite` does not coordinate simultaneous runs; a second run of the same stage on a root is refused while the first holds its lock file (`.organize.lock`, `.convert.lock`, `.preprocess.lock`), where the file system supports `flock`.
+- **One writer per output root.** `--overwrite` does not coordinate simultaneous runs. A second `organize` run on a root is refused while the first holds `.organize.lock`; `convert` and `preprocess` share `.stage.lock`, so either is refused while the other runs on that root (`another convert or preprocess run holds the output root lock`). The locks are POSIX record locks (`lockf`), taken where the file system supports them. On OSC `/fs/ess` (GPFS) they hold across nodes, as tested; `flock` did not. On an NFS mount with `local_lock=posix` or `all`, or Lustre with `localflock`, a lock covers one node only, so start one job per output root there.
 
 ## Python API
 
