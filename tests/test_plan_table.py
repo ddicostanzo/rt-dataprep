@@ -10,7 +10,7 @@ import SimpleITK as sitk
 
 import synthetic_dicom as sd
 from rt_dataprep import plan_table
-from rt_dataprep.dicom_io import CaseRefused, read_header
+from rt_dataprep.dicom_io import CaseRefused, read_header_core
 from rt_dataprep.plan_table import REASON_PLAN_TABLE, SCHEMA
 
 NULLABLE = {'beam_name', 'treatment_machine', 'fluence_mode', 'mlc_type', 'leaf_position_boundaries', 'wedge_id',
@@ -29,7 +29,7 @@ def ct_image():
 def rows_of(tmp_path, beams=None, ct=None, writer=sd.write_photon_rtplan, **kwargs):
     path = tmp_path / 'plan.dcm'
     writer(path, sd.generate_uid(), **({'beams': beams} if beams is not None else {}), **kwargs)
-    rows = plan_table.plan_rows(read_header(path), ct or ct_image())
+    rows = plan_table.plan_rows(read_header_core(path), ct or ct_image())
     if rows is not None:  # AC9: every fixture table has no null in a required column
         required_complete(plan_table.to_table(rows))
     return rows
@@ -101,7 +101,7 @@ def test_wedge_position_tracked_by_referenced_wedge_number(tmp_path):
 def test_empty_values_count_as_missing(tmp_path):
     beam = sd.photon_beam()
     beam['ControlPointSequence'][3].update(DoseRateSet='', GantryAngle='')
-    assert read_header(_written(tmp_path, [beam])).BeamSequence[0].ControlPointSequence[3].DoseRateSet in ('', None)
+    assert read_header_core(_written(tmp_path, [beam])).BeamSequence[0].ControlPointSequence[3].DoseRateSet in ('', None)
     rows = rows_of(tmp_path, [beam])
     assert rows[3]['dose_rate'] == 600 and rows[3]['gantry_angle'] == rows[2]['gantry_angle']
     first = sd.photon_beam()
@@ -121,7 +121,7 @@ def _written(tmp_path, beams):
 ])
 def test_each_duplicate_number_guard_refuses_on_its_own(tmp_path, numbers, edit):  # #273
     path = _written(tmp_path, [sd.photon_beam(n) for n in numbers])
-    plan = read_header(path)
+    plan = read_header_core(path)
     edit(plan.FractionGroupSequence[0].ReferencedBeamSequence)
     with pytest.raises(CaseRefused) as raised:
         plan_table.plan_rows(plan, ct_image())
@@ -181,7 +181,7 @@ def test_plans_without_a_table_return_none_silently(tmp_path, caplog):
         writer = spec.pop('writer', sd.write_photon_rtplan)
         path = tmp_path / 'p.dcm'
         writer(path, sd.generate_uid(), **spec)
-        assert plan_table.plan_rows(read_header(path), ct_image()) is None
+        assert plan_table.plan_rows(read_header_core(path), ct_image()) is None
     assert caplog.records == []
 
 
@@ -307,4 +307,4 @@ def test_non_finite_gantry_is_what_is_refused(tmp_path):
     beam = vmat()
     _bad_gantry(beam)
     path = _written(tmp_path, [beam])
-    assert math.isnan(float(read_header(path).BeamSequence[0].ControlPointSequence[2].GantryAngle))
+    assert math.isnan(float(read_header_core(path).BeamSequence[0].ControlPointSequence[2].GantryAngle))

@@ -17,7 +17,7 @@ import SimpleITK as sitk
 
 import synthetic_dicom as sd
 from rt_dataprep import dicom_io
-from rt_dataprep.dicom_io import CaseRefused, quiet_call, read_header, read_header_core, sanitize_path_component
+from rt_dataprep.dicom_io import CaseRefused, quiet_call, read_header_core, sanitize_path_component
 
 
 def test_package_init_has_no_imports():
@@ -34,7 +34,7 @@ def test_help_lists_organize():
 
 def test_read_header_has_no_pixel_data(tmp_path):
     ct = sd.write_ct_series(tmp_path, [[[1, 2], [3, 4]]])
-    ds = read_header(ct['paths'][0])
+    ds = read_header_core(ct['paths'][0])
     assert isinstance(ds, pydicom.Dataset)
     assert 'PixelData' not in ds
     assert ds.Modality == 'CT'
@@ -45,7 +45,8 @@ def test_read_header_is_silent_for_invalid_values(tmp_path, caplog):
     sd.write_rtdose(path, [[[1]]], invalid_values=True)
     with warnings.catch_warnings(record=True) as caught, caplog.at_level(logging.DEBUG):
         warnings.simplefilter('always')
-        ds = read_header(path)
+        with dicom_io._pydicom_quiet():  # the caller holds the quiet block, as convert and organize do
+            ds = read_header_core(path)
         # first access after the quiet block: must hit cached values, not convert (and warn) now
         _ = ds.PatientName, ds.StudyDate, ds.SOPInstanceUID, ds.StudyInstanceUID
         for element in ds.iterall():
@@ -58,13 +59,13 @@ def test_read_header_raises_oserror_for_non_dicom(tmp_path):
     path = tmp_path / 'notes.dcm'
     path.write_text('SYNTHETIC_ not a dicom file')
     with pytest.raises(OSError) as err:
-        read_header(path)
+        read_header_core(path)
     assert 'notes' not in str(err.value) and str(tmp_path) not in str(err.value)
 
 
 def test_read_header_raises_oserror_for_missing_file(tmp_path):
     with pytest.raises(OSError):
-        read_header(tmp_path / 'absent.dcm')
+        read_header_core(tmp_path / 'absent.dcm')
 
 
 @pytest.mark.parametrize('value', ['../evil', 'a/b', '..', '/etc/passwd', 'C:\\Windows\\x', '', None])
@@ -371,7 +372,7 @@ def test_read_header_error_has_no_context(tmp_path):
     path = tmp_path / 'notes.dcm'
     path.write_text('SYNTHETIC_ not a dicom file')
     with pytest.raises(OSError) as err:
-        read_header(path)
+        read_header_core(path)
     assert _chain(err.value) == (None, None)
 
 

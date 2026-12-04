@@ -20,7 +20,7 @@ from test_convert import BOX, PID, arr, dose_spec, edit, every_uid, make_plan, r
 from rt_dataprep import convert as conv
 from rt_dataprep import masks
 from rt_dataprep import series as ser
-from rt_dataprep.dicom_io import CaseRefused, read_header
+from rt_dataprep.dicom_io import CaseRefused, read_header_core
 from rt_dataprep.organize import organize
 
 PID_B = 'SYNTHETICPTB'
@@ -183,7 +183,7 @@ def make_series(folder, values=VALUES, shuffle=True, **kwargs):
     """(the write_ct_series dict, [(path, header)] in a shuffled order) for a synthetic MR series in `folder`."""
     kwargs.setdefault('modality', 'MR')
     ct = sd.write_ct_series(folder, values, patient_id=PID_S, **kwargs)
-    items = [(Path(p), read_header(p)) for p in ct['paths']]
+    items = [(Path(p), read_header_core(p)) for p in ct['paths']]
     if shuffle:
         random.Random(1).shuffle(items)
     return ct, items
@@ -302,7 +302,7 @@ def test_a_series_with_a_non_finite_header_value_is_skipped(tmp_path, tag, x, sc
     for path in paths:
         edit(path, lambda ds: setattr(ds, tag, [x, *ds.PixelSpacing[1:]] if tag == 'PixelSpacing' else x))
     assert not np.isfinite(np.ravel(np.asarray(pydicom.dcmread(paths[0], stop_before_pixels=True).get(tag), dtype=float))).all()
-    items = [(Path(p), read_header(p)) for p in ct['paths']]
+    items = [(Path(p), read_header_core(p)) for p in ct['paths']]
     assert ser.check_volume(items) is None and ser.read_series(items) is None
 
 
@@ -387,7 +387,7 @@ class World:
         self.lookup = {}
         for series in (self.ct, self.mr):
             for sop, path in zip(series['sop_uids'], series['paths'], strict=True):
-                self.lookup[sop] = read_header(path)
+                self.lookup[sop] = read_header_core(path)
         self.count = 0
         self.ct_frame, self.mr_frame = self.ct['frame_uid'], self.mr['frame_uid']
 
@@ -396,14 +396,14 @@ class World:
         path = self.folder / f'reg_{self.count}.dcm'
         sd.write_reg(path, self.ct['study_uid'], self.mr['study_uid'], sop_uid=sop_uid, frame_uid=frame_uid,
                      registrations=registrations, patient_id=PID_S)
-        return read_header(path)
+        return read_header_core(path)
 
     def items(self, ct_matrix, mr_matrix, **extra):
         """RegistrationSequence for one CT item and one MR item with the given matrix lists."""
         return [dict(frame_uid=self.ct_frame, matrices=ct_matrix, **extra), dict(frame_uid=self.mr_frame, matrices=mr_matrix)]
 
     def registration(self, regs):
-        return ser.registration(self.ct_frame, self.mr_frame, regs, self.lookup)
+        return ser.registration_reg(self.ct_frame, self.mr_frame, regs, self.lookup)[:2]
 
 
 @pytest.fixture
@@ -461,13 +461,13 @@ def test_the_same_frame_is_identity_and_no_reg_is_looked_at(world):
     class Boom:
         def __iter__(self):
             raise AssertionError('REG lookup ran')
-    assert ser.registration(world.ct_frame, world.ct_frame, Boom(), world.lookup) == (True, 'identity')
-    assert ser.registration(world.ct_frame, world.ct_frame, [world.reg(world.items(rigid(), rigid(), ))], {}) == (True, 'identity')
+    assert ser.registration_reg(world.ct_frame, world.ct_frame, Boom(), world.lookup)[:2] == (True, 'identity')
+    assert ser.registration_reg(world.ct_frame, world.ct_frame, [world.reg(world.items(rigid(), rigid(), ))], {})[:2] == (True, 'identity')
 
 
 @pytest.mark.parametrize('series_frame', ['', 'SYNTHETICFRAME'])
 def test_a_ct_without_a_frame_registers_nothing(world, series_frame):
-    assert ser.registration('', series_frame, [world.reg(world.items(rigid(), rigid()))], world.lookup) == (False, '')
+    assert ser.registration_reg('', series_frame, [world.reg(world.items(rigid(), rigid()))], world.lookup)[:2] == (False, '')
 
 
 def test_a_computed_zero_prints_as_0(world):
@@ -1125,7 +1125,7 @@ class Unreadable:
 
 def test_a_file_whose_identifying_tags_raise_is_dropped_not_the_patient(tmp_path):
     mr = put(tmp_path / 'misc_files')
-    good = [(Path(path), read_header(path)) for path in mr['paths']]
+    good = [(Path(path), read_header_core(path)) for path in mr['paths']]
     for headers in ([(tmp_path / 'bad.dcm', Unreadable()), *good], [*good, (tmp_path / 'bad.dcm', Unreadable())]):
         found, regs, by_sop = ser.candidates(headers, ('Acuity',))
         assert [uid for uid, _ in found] == [mr['series_uid']] and regs == [] and len(by_sop) == len(good)

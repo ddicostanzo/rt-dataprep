@@ -1756,7 +1756,7 @@ def add_ion_plan(tmp_path, folder, kind='ion_plan', name=ION_NAME, table=None):
     from rt_dataprep import ion_plan_table
     path = tmp_path / 'ion.dcm'
     sd.write_pbs_rtplan(path, sd.generate_uid())
-    rows = ion_plan_table.ion_plan_rows(dicom_io.read_header(path), sitk.ReadImage(str(folder / conv.CT_NAME)))
+    rows = ion_plan_table.ion_plan_rows(dicom_io.read_header_core(path), sitk.ReadImage(str(folder / conv.CT_NAME)))
     ion_plan_table.write_ion_plan_table(table if table is not None else ion_plan_table.to_table(rows), folder / name)
     rows = sf.read(folder)
     save_rows(folder, [*rows, {**rows[-1], **series_row(name, kind, modality='RTPLAN')}])  # a converted tree's rows also carry `dicom`
@@ -3687,10 +3687,10 @@ def add_points(tmp_path, folder, kind, points, weights=None):
         module, base, prefix, name = dwell_table, dwell_table.dwell_rows(plan_of(tmp_path), ct)[0], 'position', DWELL_NAME
     elif kind == 'ion_plan':
         sd.write_pbs_rtplan(path, sd.generate_uid())
-        module, base, prefix, name = ion_plan_table, ion_plan_table.ion_plan_rows(dicom_io.read_header(path), ct)[0], 'isocenter', ION_NAME
+        module, base, prefix, name = ion_plan_table, ion_plan_table.ion_plan_rows(dicom_io.read_header_core(path), ct)[0], 'isocenter', ION_NAME
     else:
         sd.write_photon_rtplan(path, sd.generate_uid())
-        module, base, prefix, name = plan_table, plan_table.plan_rows(dicom_io.read_header(path), ct)[0], 'isocenter', conv.PLAN_NAME
+        module, base, prefix, name = plan_table, plan_table.plan_rows(dicom_io.read_header_core(path), ct)[0], 'isocenter', conv.PLAN_NAME
     rows = [{**base, **dict(zip((f'{prefix}_x', f'{prefix}_y', f'{prefix}_z'), point, strict=True)), **({} if weights is None else {'dwell_weight': w})}
             for point, w in zip(points, weights or points, strict=True)]
     pq.write_table(module.to_table(rows), folder / name)

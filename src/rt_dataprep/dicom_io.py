@@ -192,12 +192,6 @@ def read_header_core(path):
     raise OSError(REASON_UNREADABLE)
 
 
-def read_header(path):
-    """read_header_core inside its own quiet block."""
-    with _pydicom_quiet():
-        return read_header_core(path)
-
-
 # Ported from DICOM_Transport src/common.py. Everything outside this set becomes "_".
 _UNSAFE_PATH_CHARS = re.compile(r'[^A-Za-z0-9._-]')
 _WINDOWS_RESERVED_NAMES = frozenset(
