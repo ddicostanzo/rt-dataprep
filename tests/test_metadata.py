@@ -52,13 +52,15 @@ def ct_heads(folder, n=1, modality='CT', per_slice=None, **tags):
     """n slice headers, written by the synthetic writer and read back the way convert reads them."""
     Path(folder).mkdir(exist_ok=True)
     series = sd.write_ct_series(folder, np.zeros((n, 2, 2)), modality=modality, per_slice=per_slice, tags=tags)
-    return [read_header_core(p) for p in series['paths']]
+    with _pydicom_quiet():
+        return [read_header_core(p) for p in series['paths']]
 
 
 def plan_head(folder, name='plan.dcm', **tags):
     Path(folder).mkdir(exist_ok=True)
     sd.write_rtplan(Path(folder) / name, sd.generate_uid(), [(0, 0, 0)], tags=tags)
-    return read_header_core(Path(folder) / name)
+    with _pydicom_quiet():
+        return read_header_core(Path(folder) / name)
 
 
 def plan_collect(tmp_path, **tags):
