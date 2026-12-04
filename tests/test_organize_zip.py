@@ -1,4 +1,6 @@
 """organize zip staging (task-01): classify, cap, allow-list, extract. Every zip is built at test time from synthetic bytes."""
+import builtins
+import errno
 import io
 import logging
 import lzma
@@ -6,6 +8,7 @@ import traceback
 import zipfile
 import zlib
 
+import lock_holder
 import pytest
 
 from rt_dataprep import dicom_io
@@ -933,23 +936,13 @@ def test_zipped_members_that_make_pydicom_warn_print_and_log_nothing(tree, capfd
 
 # --- AC16: the lock -----------------------------------------------------------------------------------------------------
 
-def hold(out):
-    out.mkdir(parents=True, exist_ok=True)
-    handle = open(out / org.LOCK_NAME, 'a')
-    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    return handle
-
-
 def test_a_second_run_on_a_locked_root_refuses_and_writes_no_report(tree):
     src, out = tree
     planning_study(src / 'a')
-    handle = hold(out)
+    out.mkdir(parents=True, exist_ok=True)
     (out / org.REPORT_NAME).write_text('live run')
-    try:
-        with pytest.raises(ValueError, match='^' + re.escape(org.REASON_LOCKED) + '$'):
-            organize(src, out)
-    finally:
-        handle.close()
+    with lock_holder.holding(out / org.LOCK_NAME), pytest.raises(ValueError, match='^' + re.escape(org.REASON_LOCKED) + '$'):
+        organize(src, out)
     assert (out / org.REPORT_NAME).read_text() == 'live run' and leftovers(out) == []
 
 
@@ -958,7 +951,7 @@ def test_the_lock_is_released_and_the_file_stays_after_a_run(tree):
     planning_study(src / 'a')
     organize(src, out)
     assert (out / org.LOCK_NAME).is_file()
-    organize(src, out)  # not locked any more
+    assert lock_holder.is_free(out / org.LOCK_NAME)  # a subprocess: a lock never conflicts with its own process
 
 
 def test_a_run_sweeps_the_leftover_staging_of_a_killed_run(tree):
@@ -980,7 +973,7 @@ def test_the_sweep_keeps_the_old_and_partial_folders_of_a_patient_named_unzip(tr
     assert leftovers(out) == ['.unzip-x.old', '.unzip-x.partial']
 
 
-def test_a_file_system_without_flock_logs_one_fixed_warning_and_runs_unlocked_without_a_sweep(tree, monkeypatch, caplog):
+def test_a_file_system_without_locking_logs_one_fixed_warning_and_runs_unlocked_without_a_sweep(tree, monkeypatch, caplog):
     src, out = tree
     planning_study(src / 'a')
     (out / '.unzip-live').mkdir(parents=True)
@@ -988,12 +981,41 @@ def test_a_file_system_without_flock_logs_one_fixed_warning_and_runs_unlocked_wi
     def unsupported(*args):
         raise OSError(95, 'Operation not supported')
 
-    monkeypatch.setattr(fcntl, 'flock', unsupported)
+    monkeypatch.setattr(fcntl, 'lockf', unsupported)
     with caplog.at_level(logging.WARNING):
         report = organize(src, out)
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED]
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [org.WARN_NO_LOCK]
     assert leftovers(out) == ['.unzip-live']
+
+
+def test_a_lock_refused_with_eacces_is_a_held_lock_not_an_unlocked_run(tree, monkeypatch):
+    src, out = tree
+    planning_study(src / 'a')
+
+    def contended(*args):
+        raise PermissionError(errno.EACCES, 'Permission denied')
+
+    monkeypatch.setattr(fcntl, 'lockf', contended)
+    with pytest.raises(ValueError, match='^' + re.escape(org.REASON_LOCKED) + '$'):
+        organize(src, out)
+
+
+def test_a_lock_file_that_cannot_be_opened_runs_unlocked_with_the_fixed_warning(tree, monkeypatch, caplog):
+    src, out = tree
+    planning_study(src / 'a')
+    real_open = open
+
+    def refuse_lock_file(path, *args, **kwargs):
+        if os.path.basename(str(path)) == org.LOCK_NAME:
+            raise PermissionError(errno.EACCES, 'Permission denied')
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, 'open', refuse_lock_file)
+    with caplog.at_level(logging.WARNING):
+        report = organize(src, out)
+    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED]
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [org.WARN_NO_LOCK]
 
 
 def test_fcntl_is_not_a_module_level_import():

@@ -250,21 +250,24 @@ def write_report(out_root, name, header, rows):
 
 def lock_root(out_root, name, reason):
     """
-    The open lock file out_root/`name`, holding flock(LOCK_EX) while it stays open (unlock closes it), or None where there is no
-    flock (Windows, or a file system that refuses it: the caller warns and runs unlocked). ValueError(reason) when another run holds it.
+    The open lock file out_root/`name`, holding a POSIX record lock (lockf LOCK_EX) while it stays open (unlock closes it), or None
+    where there is no lock (Windows, or a file system that refuses it: the caller warns and runs unlocked). ValueError(reason) when
+    another run holds it. lockf, not flock: on GPFS flock is node-local, a record lock holds across nodes (#369). The lock is per
+    process, and closing any other fd on the file in this process releases it.
     """
     if sys.platform == 'win32':
         return None
     import fcntl  # POSIX only
-    handle = None
     try:
-        handle = open(Path(out_root) / name, 'a')
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:  # before OSError: it is a subclass
+        handle = open(Path(out_root) / name, 'a')  # lockf needs the file open for writing
+    except OSError:  # a lock file another user made, say: warn and run unlocked
+        return None
+    try:
+        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
         unlock(handle)
-        raise ValueError(reason) from None
-    except OSError:
-        unlock(handle)
+        if error.errno in (errno.EAGAIN, errno.EACCES):
+            raise ValueError(reason) from None
         return None
     return handle
 
