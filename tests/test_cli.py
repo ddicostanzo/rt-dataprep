@@ -939,3 +939,9 @@ def test_a_roi_run_centers_the_output_on_the_named_mask(tmp_path):
     assert [(r['outcome'], r['reason']) for r in report_rows(out)] == [(pre.OUTCOME_PREPROCESSED, '')]
     array = sitk.GetArrayFromImage(sitk.ReadImage(str(out / 'SYNTHETICPTA' / 'plan_1' / pre.output_name(conv.CT_NAME, pre.PreprocessSteps(reshape=True), ct=True, image=True))))
     assert array[4, 3, 3] == MARKER and (array == MARKER).sum() == 1  # N // 2 reversed to (z, y, x)
+
+
+def test_the_cli_does_not_import_dicomrttool_until_masks_are_built():
+    """DicomRTTool (pandas, scipy) costs ~0.4 s; --help, manifest and split never use it (#349)."""
+    code = 'import sys; from rt_dataprep import __main__; print("DicomRTTool" in sys.modules)'
+    assert subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout == 'False\n'
