@@ -67,3 +67,27 @@ Gotchas (pydicom 3.0.2, measured):
 - The working tree is CRLF (core.autocrlf) while the index is LF; a Python text-mode rewrite of a test file turns every line CRLF and breaks `\r\n`
   literals written through a heredoc. Edit bytes or use the Edit tool.
 - Baseline: 20 environment failures on unchanged main (symlink privilege); the 6 in `tests/test_dicom_io.py` fail the same here and are not ours.
+## baseline (orchestrator)
+
+Unchanged main on this Windows/DFS host: 2285 passed, 20 failed, 57 skipped. All 20 failures are environment-only (symlinks not permitted for this account; one out-root-equals-source comparison on the UNC share). Verification bar for every task: no failure outside this list. The venv must live on a local disk (UV_PROJECT_ENVIRONMENT under C:/Users/dico01/AppData/Local/uv-envs/<name>); from the U: share numpy's DLLs fail to load.
+
+- tests/test_convert.py::test_without_overwrite_a_dangling_link_at_the_output_name_is_an_existing_output
+- tests/test_dicom_io.py::test_entry_is_answers_false_for_an_entry_that_is_not_there
+- tests/test_dicom_io.py::test_entry_is_tells_a_file_from_a_folder_and_follows_a_link
+- tests/test_dicom_io.py::test_publish_replaces_a_symlinked_target_without_touching_the_folder_it_points_at
+- tests/test_dicom_io.py::test_recover_unlinks_a_symlinked_old_folder_and_never_follows_it[False]
+- tests/test_dicom_io.py::test_recover_unlinks_a_symlinked_old_folder_and_never_follows_it[True]
+- tests/test_dicom_io.py::test_the_rmtree_handler_never_changes_a_link_target
+- tests/test_organize.py::test_out_root_equal_to_the_source_or_a_symlink_into_it_is_refused_before_any_write[link_into_src]
+- tests/test_organize.py::test_out_root_equal_to_the_source_or_a_symlink_into_it_is_refused_before_any_write[same]
+- tests/test_organize.py::test_t1d_without_overwrite_a_dangling_link_at_the_output_name_is_an_existing_output
+- tests/test_parity.py::test_a_root_of_symlinked_split_folders_is_searched
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[../outside.nii.gz]
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[..]
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[ABSOLUTE]
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[LINK]
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[sub/ptv.nii.gz]
+- tests/test_preprocess.py::test_a_file_value_outside_the_plan_folder_counts_as_missing[sub]
+- tests/test_preprocess.py::test_check_study_rows_refuses[symlink]
+- tests/test_preprocess.py::test_without_overwrite_a_dangling_link_at_the_output_name_is_an_existing_output
+- tests/test_preprocess_hardening.py::test_invalid_primary_support_masks_do_not_remove_images_or_add_a_manifest_column[symlink]
