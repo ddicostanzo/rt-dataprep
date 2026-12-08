@@ -168,7 +168,6 @@ changed.
 Counted but not copied (one `organize: first pass:` log line carries the counts, and the files stay in SRC):
 
 - a file with a blank PatientID (missing, empty or only whitespace);
-- a file whose header does not parse (a bad header is counted as unreadable and the run goes on);
 - zip archives, which grouped mode does not open; they are added to the skipped-zip count.
 
 The run **stops**, copies nothing, writes an empty `organize_report.csv` and exits 1 (the Python API raises `ValueError` with
@@ -178,10 +177,12 @@ the same text) in these cases:
 | --- | --- |
 | A folder cannot be listed, or a file cannot be opened or read at the operating-system level (permission, vanished, disk error while opening or reading the preamble) | `a folder or file of the source tree could not be listed or read; nothing was copied` |
 | A folder link (symlink or junction) is found. A link inside a hidden folder is skipped, because hidden folders are not searched; any other folder link stops the run | `the source tree holds a folder link, which grouped organize does not follow; nothing was copied` |
+| A file has a DICOM preamble but its header does not parse (truncated, damaged, or still being written by the exporting system). Such a file names no patient, so it could be a missing slice of any of them | `the source tree holds a file whose DICOM header cannot be read (is the export still being written?); nothing was copied` |
 
-The split matters: a header that fails to parse is only counted as unreadable, while a file that cannot be opened or read at
-the OS level stops the whole run. One accepted edge: a disk error raised inside the DICOM read itself, after the file has
-opened, cannot be told from a bad header, so that file counts as unreadable and is not copied.
+Both stop the run, with different texts: a file that cannot be opened or read at the OS level gives the first, a header that
+fails to parse gives the unreadable-header text. A disk error raised inside the DICOM read itself, after the file has opened,
+cannot be told from a bad header, so it gives the unreadable-header text. The first-pass log line still counts the unreadable
+files. Rerun once the export is complete, or move the damaged files out of SRC.
 
 A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for that patient) and the run goes on when:
 
@@ -192,9 +193,9 @@ A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for
 | A header read in the first pass but unreadable on the full read (for example a damaged value late in the header) | `a header is unreadable on the full read; nothing kept for this patient` |
 
 A file system error while reading or copying one patient's files is that patient's `file system error while reading or copying;
-nothing kept for this patient` row, as in plain mode. In grouped mode the `unreadable` column is 0 on every row: blank and
-unreadable files belong to no patient and appear only in the first-pass log line. The end-of-run summary sums the report
-column, so it also says 0 unreadable files; read the blank-ID and unreadable counts from the first-pass line. Grouping by header changes which files form
+nothing kept for this patient` row, as in plain mode. In grouped mode the `unreadable` column is 0 on every row: blank-ID
+files belong to no patient and appear only in the first-pass log line, and an unreadable file stops the run. The end-of-run
+summary sums the report column, so it also says 0 unreadable files; read the blank-ID count from the first-pass line. Grouping by header changes which files form
 a patient, not what is stored: folder names, copied headers and the report still carry the PatientID, so the warning
 above stands, and path sanitization is not de-identification.
 

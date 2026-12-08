@@ -996,14 +996,14 @@ def test_the_group_flag_is_refused_by_the_other_commands(capsys):
 
 def test_a_grouped_run_on_a_mim_layout_organizes_each_patient_and_prints_no_name(tmp_path):
     import mim_layout as ml  # noqa: PLC0415
-    layout = ml.build_mim_layout(tmp_path / 'src', unreadable=True, zipped=True, hidden=True, root_level=True)
+    layout = ml.build_mim_layout(tmp_path / 'src', zipped=True, hidden=True, root_level=True)  # an unreadable file would stop the run (amended D4)
     out = tmp_path / 'out'
     result = grouped_cli(layout.root, out)
     assert result.returncode == 0 and result.stdout == ''
     with open(out / 'organize_report.csv', newline='') as handle:
         rows = list(csv.DictReader(handle))
     assert [(r['patient'], r['outcome']) for r in rows] == [(name, 'organized') for _, name, _ in layout.units()]
-    assert [p.name for p in out.iterdir() if p.is_dir()] == [name for _, name, _ in layout.units()]
+    assert sorted(p.name for p in out.iterdir() if p.is_dir()) == sorted(name for _, name, _ in layout.units())  # iterdir order is the filesystem's
     assert 'first pass' in result.stderr  # grouped mode logs its one extra line, with counts only
     assert [n for n in layout.every_name() if n in result.stderr] == [] and str(tmp_path) not in result.stderr
 
@@ -1015,7 +1015,7 @@ def test_a_plain_run_on_a_mixed_layout_is_not_grouped(tmp_path):
     assert 'first pass' not in result.stderr  # the grouped line appears only with the flag
 
 
-@pytest.mark.parametrize('reason', ['REASON_FIRST_PASS_IO', 'REASON_FIRST_PASS_LINK'])
+@pytest.mark.parametrize('reason', ['REASON_FIRST_PASS_IO', 'REASON_FIRST_PASS_LINK', 'REASON_FIRST_PASS_UNREADABLE'])
 def test_each_grouped_stop_reason_is_on_the_fixed_message_list(reason, monkeypatch, capsys):
     from rt_dataprep import organize as org  # noqa: PLC0415
     text = getattr(org, reason)
@@ -1077,6 +1077,13 @@ def test_a_folder_link_prints_the_first_pass_link_text_and_exits_1(tmp_path, mon
     real = os.path.islink
     monkeypatch.setattr(os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real(p))
     stop_through_the_cli(layout, tmp_path / 'out', capfd, org.REASON_FIRST_PASS_LINK)
+
+
+def test_an_unreadable_header_prints_the_first_pass_unreadable_text_and_exits_1(tmp_path, capfd):
+    import mim_layout as ml  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src', unreadable=True)
+    stop_through_the_cli(layout, tmp_path / 'out', capfd, org.REASON_FIRST_PASS_UNREADABLE)
 
 
 def test_a_real_folder_link_stops_a_subprocess_run_with_the_link_text(tmp_path):

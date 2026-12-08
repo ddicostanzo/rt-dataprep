@@ -288,3 +288,23 @@ the README's overwrite wording matches `publish(..., success=bool(cases))`. task
   pins "the existing summary line is unchanged".)
 - Deferred NOTEs: log records from spawned workers never reach caplog, so the workers=2/'auto' PHI checks see only main-process records (serial runs cover the worker code);
   `test_grouped_output_is_the_same_for_one_and_two_workers` and `test_a_grouped_rerun_skips_and_overwrite_replaces` are now redundant with the parametrized tests.
+
+## review-integration
+
+Opus, fresh context: no BLOCKING. Seams consistent (HeaderIOError before OSError in both readers; Unit through _worker/_failure_row/handle; REASON constants to the CLI
+and README; first-pass zips in the summary slot). WARNING: an unreadable slice joins no patient, so a patient could be published short with nothing on its row (spec D4).
+
+## review-loop-pass-1
+
+`/code-review high` over PR #391, plus the spec axis (Opus, fresh context). Labels:
+
+- BLOCKING (plan bug, owner decided): an unreadable header in the first pass left a patient published short with no sign on its row, against the spec's safety rule
+  (code-review finding 2, integration WARNING; finding 6's unreadable direction). Owner chose **stop the run**: spec amendment A1 (D4), `REASON_FIRST_PASS_UNREADABLE`,
+  raised in `organize()` right after the first pass inside the report-writing try. CLI allow-list, help text, README and tests updated; tests that used unreadable files
+  in runs meant to organize now leave them out, and new tests cover the stop (unreadable and truncated), the CLI text, the PHI sweep and the source snapshot.
+- BLOCKING (fixed): `--workers auto` in the first pass was not capped at `pool.MAX_WORKERS` (code-review finding 1). Amendment A3.
+- Spec-axis WARNING, owner decided: the folder-link stop is outside D7 as written. Owner kept it: amendment A2.
+- Spec-axis WARNING: a blank-PatientID file with no UIDs counted as unreadable: now stops the run under A1 (recorded in A1).
+- Fixed in passing: CLI grouped-run test sorted its `iterdir` listing (code-review finding 5); `GROUP_HELP` wording (review-group-3 NOTE).
+- Deferred, filed as `hardening`: #392 Windows 61-worker limit (pre-existing), #393 first-pass SystemExit, #394 grouped-mode counts in logs, #395 one-way D9 for
+  blank-ID files, #396 blank-series pickling, #397 test and robustness notes.

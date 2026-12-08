@@ -661,7 +661,7 @@ def test_without_overwrite_an_existing_folder_is_skipped_and_with_overwrite_it_i
 
 
 def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, zipped=True, root_level=True)
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, root_level=True)  # unreadable files stop the run: covered below
 
     def state():
         return {p.relative_to(layout.root).as_posix(): p.read_bytes() for p in sorted(layout.root.rglob('*')) if p.is_file()}
@@ -671,12 +671,15 @@ def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
 
 
 def test_the_source_tree_is_unchanged_after_grouped_runs(tmp_path, monkeypatch):
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, hidden=True, root_level=True)
     late, _ = ml.write_instance(layout.root / 'late', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
     ml.corrupt_late_value(late)
+    extra_series, extra_study = generate_uid(), generate_uid()
+    for _ in range(3):  # in place of the unreadable files that now stop the run (amended D4): keeps the tree as large
+        ml.write_instance(layout.root / ml.MONTHS[1] / 'extra study', ml.PATIENT_A, extra_series, extra_study)
     before = ml.snapshot(layout.root)
     assert len([digest for digest in before.values() if digest]) >= 20
-    grouped(layout.root, tmp_path / 'out', workers=2)  # organized and refused patients; blank, unreadable, zipped and hidden files around them
+    grouped(layout.root, tmp_path / 'out', workers=2)  # organized and refused patients; blank, zipped and hidden files around them
     assert ml.snapshot(layout.root) == before
     grouped(layout.root, tmp_path / 'out')  # a rerun: every patient skipped
     grouped(layout.root, tmp_path / 'out', overwrite=True, workers='auto')  # a rerun that replaces
@@ -687,25 +690,53 @@ def test_the_source_tree_is_unchanged_after_grouped_runs(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             grouped(layout.root, tmp_path / 'out_stopped')
     assert ml.snapshot(layout.root) == before
+    bad = ml.build_mim_layout(tmp_path / 'bad', unreadable=True, truncated=True)  # a run stopped by an unreadable header (amended D4)
+    bad_before = ml.snapshot(bad.root)
+    with pytest.raises(ValueError, match=re.escape(org.REASON_FIRST_PASS_UNREADABLE)):
+        grouped(bad.root, tmp_path / 'out_unreadable', workers=2)
+    assert ml.snapshot(bad.root) == bad_before
 
 
 # ---------------------------------------------------------------- blank, unreadable, zip and root-level files end to end
 
-def test_blank_unreadable_zip_and_truncated_files_put_nothing_under_out_and_are_counted(tmp_path, caplog):
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+def test_blank_zip_and_hidden_files_put_nothing_under_out_and_are_counted(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, hidden=True, root_level=True)
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out')
     out = tmp_path / 'out'
-    never = {p.name for p in [*layout.blank_files, *layout.unreadable_files, *layout.zips, *layout.hidden_files]}
-    assert never.isdisjoint(under(out))  # no blank-ID, unreadable, zipped or hidden file is copied
+    never = {p.name for p in [*layout.blank_files, *layout.zips, *layout.hidden_files]}
+    assert never.isdisjoint(under(out))  # no blank-ID, zipped or hidden file is copied
     assert ml.PATIENT_ZIPPED not in out_listing(out) and ml.PATIENT_HIDDEN not in out_listing(out)
     b = layout.files[ml.PATIENT_B]
     assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES),
                                   (ml.PATIENT_B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
     assert under(out / ml.PATIENT_B) == sorted(p.name for p in b)  # the root-level file is B's
     lines = [r.getMessage() for r in caplog.records]
-    assert f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 3 unreadable, 1 zips skipped, workers 1' in lines
+    assert f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 0 unreadable, 1 zips skipped, workers 1' in lines
     no_names_in_logs(caplog, layout)
+
+
+@pytest.mark.parametrize('kind', ['unreadable', 'truncated'])
+def test_an_unreadable_header_stops_the_grouped_run_before_anything_is_copied(tmp_path, caplog, kind):
+    # Amended D4: a file whose header does not parse names no patient, so it could be a missing slice of any of them.
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, root_level=True, **{kind: True})
+    caplog.set_level(logging.DEBUG)
+    out = tmp_path / 'out'
+    with pytest.raises(ValueError) as stop:
+        grouped(layout.root, out, workers=2)
+    assert str(stop.value) == org.REASON_FIRST_PASS_UNREADABLE
+    assert stop.value.__cause__ is None and stop.value.__context__ is None
+    assert report_cells(out) == EMPTY_REPORT and out_listing(out) == []  # the empty report, no patient folder, no staging
+    unreadable = len(layout.unreadable_files)
+    assert unreadable > 0
+    lines = [r.getMessage() for r in caplog.records]
+    assert [line for line in lines if line.startswith('organize: first pass:')] == [
+        f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, {unreadable} unreadable, 1 zips skipped, workers 2']
+    no_names_in_logs(caplog, layout)
+    assert [name for name in layout.every_name() if name in str(stop.value)] == []
+    for path in layout.unreadable_files:  # once the export is complete, the same tree organizes
+        path.unlink()
+    assert {r.outcome for r in grouped(layout.root, out).rows} <= {org.OUTCOME_ORGANIZED, org.OUTCOME_REFUSED}
 
 
 def test_the_summary_line_is_unchanged_and_the_first_pass_zips_are_in_the_zips_skipped_slot(tmp_path, caplog):
@@ -718,12 +749,12 @@ def test_the_summary_line_is_unchanged_and_the_first_pass_zips_are_in_the_zips_s
 
 
 def test_a_grouped_run_adds_exactly_one_line_to_a_plain_runs_lines(tmp_path, caplog):
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, zipped=True)
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True)
     caplog.set_level(logging.INFO)
     grouped(layout.root, tmp_path / 'out')
     lines = [r.getMessage() for r in caplog.records]
     extra = [line for line in lines if line.startswith('organize: first pass:')]
-    assert extra == [f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 1 unreadable, 1 zips skipped, workers 1']
+    assert extra == [f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 0 unreadable, 1 zips skipped, workers 1']
     others = [line for line in lines if line not in extra]
     assert [re.sub(r'\d', '#', line) for line in others] == [
         'organize: # of # patients done', 'organize: # of # patients done',
@@ -1135,19 +1166,25 @@ def test_an_empty_source_writes_an_empty_report_and_no_summary_stop(tmp_path, ca
 
 # ---------------------------------------------------------------- the whole run leaks nothing
 
-def test_a_grouped_run_over_every_kind_of_file_logs_no_name(tmp_path, caplog):
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+@pytest.mark.parametrize('unreadable', [False, True])
+def test_a_grouped_run_over_every_kind_of_file_logs_no_name(tmp_path, caplog, unreadable):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=unreadable, truncated=unreadable, zipped=True, hidden=True, root_level=True)
     late, _ = ml.write_instance(layout.root / 'late-value', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
     ml.corrupt_late_value(late)
     caplog.set_level(logging.DEBUG)
-    grouped(layout.root, tmp_path / 'out', workers=2)
+    if unreadable:  # amended D4: the run stops
+        with pytest.raises(ValueError) as stop:
+            grouped(layout.root, tmp_path / 'out', workers=2)
+        assert [name for name in layout.every_name() if name in f'{stop.value!s} {stop.value!r}'] == []
+    else:
+        grouped(layout.root, tmp_path / 'out', workers=2)
     no_names_in_logs(caplog, layout)
 
 
 def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every_refusal_and_stop(tmp_path, caplog, monkeypatch):
     # Grouped mode cannot reach REASON_MIXED_IDS, NO_DICOM, NO_ID, OUTSIDE_ROOT or the zip refusals (a unit holds one sanitized id, zips are never staged).
     ext_pid, claimed_pid, nosop_pid = 'SYNTHETIC_MIM_C', 'SYNTHETIC_MIM_c', 'SYNTHETIC_MIM_NOSOP'
-    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, hidden=True, root_level=True)  # unreadable files: a second tree below
     late, _ = ml.write_instance(layout.root / 'SYNTHETIC_late_dir', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
     ml.corrupt_late_value(late)  # patient B: refused, the full read fails
     victim, _ = ml.write_instance(layout.root / 'SYNTHETIC_c_dir', ext_pid, generate_uid(), generate_uid())  # patient C: organized, and the target of the injections
@@ -1177,7 +1214,7 @@ def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every
     original = victim.read_bytes()
     real_scandir, real_islink, real_preamble, real_copy = os.scandir, os.path.islink, org._has_preamble, org._copy_all
 
-    run('out', workers=2)  # B, A, the collision, the missing SOPInstanceUID, blank, unreadable, zipped and hidden files in one run
+    run('out', workers=2)  # B, A, the collision, the missing SOPInstanceUID, blank, zipped and hidden files in one run
     run('out')  # a rerun: REASON_EXISTS
     run('out', overwrite=True, workers='auto')
     with monkeypatch.context() as patch:  # D9: a file of patient C turns blank between the reads
@@ -1208,12 +1245,19 @@ def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every
             grouped(src, out, **kwargs)
         stops_seen.add(str(stop.value))
         exception_text.extend([str(stop.value), repr(stop.value)])
-    names_extra = inner.every_name()
+    bad = ml.build_mim_layout(tmp_path / 'bad' / 'src', unreadable=True, truncated=True)  # a second tree: the unreadable-header stop (amended D4)
+    try:
+        grouped(bad.root, tmp_path / 'bad' / 'out', workers=2)
+    except ValueError as stop:
+        assert stop.__cause__ is None and stop.__context__ is None
+        stops_seen.add(str(stop))
+        exception_text.extend([str(stop), repr(stop)])
+    names_extra = inner.every_name() | bad.every_name()
 
     assert {org.REASON_EXISTS, org.REASON_NAME_CLAIMED, org.REASON_SPLIT_SERIES, org.REASON_SOURCE_CHANGED, org.REASON_FULL_READ_FAILED,
             org.REASON_IO_ERROR, org.REASON_NO_SOP_UID} <= rows
-    assert {org.REASON_FIRST_PASS_IO, org.REASON_FIRST_PASS_LINK, org.REASON_OUTSIDE_SRC, dicom_io.REASON_INPUT_INSIDE_OUTPUT, org.REASON_LOCKED,
-            org.REASON_INTERNAL} <= stops_seen
+    assert {org.REASON_FIRST_PASS_IO, org.REASON_FIRST_PASS_LINK, org.REASON_FIRST_PASS_UNREADABLE, org.REASON_OUTSIDE_SRC, dicom_io.REASON_INPUT_INSIDE_OUTPUT,
+            org.REASON_LOCKED, org.REASON_INTERNAL} <= stops_seen
     text = '\n'.join([*(f'{r.getMessage()}\n{r.exc_text or ""}' for r in caplog.records), *exception_text])
     assert caplog.records and LEAK not in text
     names = layout.every_name() | names_extra | ids | {tmp_path.as_posix(), str(tmp_path)}

@@ -43,6 +43,10 @@ REASON_FIRST_PASS_IO = 'a folder or file of the source tree could not be listed 
 # Grouped mode reads every file under SRC, so a folder link it did not enter would drop that folder's patients uncounted
 # (plain organize follows a linked top-level patient folder; os.walk never enters a linked sub-folder). It stops instead.
 REASON_FIRST_PASS_LINK = 'the source tree holds a folder link, which grouped organize does not follow; nothing was copied'
+# A file whose header does not parse names no patient, so it could be a slice of any of them (an export still being written): grouped
+# mode stops rather than publish a patient short with no sign on its row (the spec's safety rule; amended D4).
+REASON_FIRST_PASS_UNREADABLE = ('the source tree holds a file whose DICOM header cannot be read (is the export still being written?); '
+                                'nothing was copied')
 # Grouped mode reads a patient's files twice (the first pass, then task A); a change between the reads refuses that patient and the run goes on.
 REASON_SOURCE_CHANGED = 'source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient'  # D9
 REASON_FULL_READ_FAILED = 'a header is unreadable on the full read; nothing kept for this patient'  # D10: the tag-limited first read had passed it
@@ -93,8 +97,9 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
 
     workers: patient processes, one patient per process, or 'auto' to size N from the first organized patient's peak memory; the output is the same for any N.
     group_by_patient_id: a first pass groups every DICOM file under src_root, at any depth, by its exact PatientID header, and each patient
-    (a Unit) takes the place of a folder (an export that mixes patients in month and study folders). Blank-ID, unreadable and zipped files are
-    counted, never copied. ValueError(REASON_FIRST_PASS_IO or REASON_FIRST_PASS_LINK) stops the run before anything is copied, the empty report written.
+    (a Unit) takes the place of a folder (an export that mixes patients in month and study folders). Blank-ID and zipped files are
+    counted, never copied. ValueError(REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK or REASON_FIRST_PASS_UNREADABLE) stops the run before
+    anything is copied, the empty report written.
     _read_fn, _copy_fn: internal test seams, replace the per-patient read (task A) and copy (task B) only (module-level, picklable). In grouped
     mode they take the Unit where they take a folder, and _read_fn gets the first pass's blank (SOPInstanceUID, SeriesInstanceUID) pairs as a last argument.
     """
@@ -197,6 +202,8 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
                 first = _first_pass(src_root, workers)  # after the root checks, the lock and the staging: a stop here still writes the empty report
                 folders, extra = first.units, (first.blank_series,)
                 zip_counts[2] += first.zips  # first-pass zips go in the zips-skipped slot
+                if first.unreadable:  # amended D4: inside this try, so the empty report is written and the staging removed
+                    raise ValueError(REASON_FIRST_PASS_UNREADABLE)
             else:
                 folders = sorted(p for p in src_root.iterdir() if p.is_dir() and not p.name.startswith('.'))  # .X.partial too
                 extra = ()

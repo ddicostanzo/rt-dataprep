@@ -47,7 +47,11 @@ wrong patient.
   name, sorted path list); units are processed in order of the exact PatientID string, which fixes report row order and
   which of two colliding names claims first.
 - D3 Blank PatientID (missing, `None` or whitespace): the file is **not copied**; it is counted.
-- D4 Unreadable header (DICOM preamble, the header read fails with a pydicom-origin error): **not copied**, counted.
+- D4 Unreadable header (DICOM preamble, the header read fails with a pydicom-origin error): **amended 2026-12-08 (PR
+  review)**: the first pass still counts it in the first-pass log line, then the run **stops** before any patient is
+  copied with `REASON_FIRST_PASS_UNREADABLE` (empty report written, lock and staging cleaned). Was: not copied, counted,
+  run goes on. Reason: such a file names no patient, so it could be a missing slice of any of them, and count-only broke
+  the safety rule above (a patient published short with no sign on its row).
 - D5 Zip archives under SRC are **not opened** in grouped mode; each is counted in the existing zips-skipped count.
 - D6 Merge: standard /dev auto-merge after one clean review round (owner's choice, reconfirmed after review flagged the
   MimVnaRetrieval selection-code rule).
@@ -145,7 +149,9 @@ first-pass datasets for task A (memory and pickling cost for large trees).
 
 | Case | Result |
 | --- | --- |
-| Blank PatientID / unreadable header | not copied, counted (grouped summary line) |
+| Blank PatientID | not copied, counted (first-pass line) |
+| Unreadable header in the first pass (amended D4) | counted in the first-pass line, then the run stops before copying, `REASON_FIRST_PASS_UNREADABLE`, report written, lock/staging cleaned |
+| Folder link under SRC (not inside a hidden folder) | run stops before copying, `REASON_FIRST_PASS_LINK` (amendment A2) |
 | Zip | not opened, counted as skipped |
 | Unlistable folder, or OSError on a file in the first pass | run stops before copying, fixed reason, report written, lock/staging cleaned |
 | Split series (blank-ID slices of a patient's series) | that patient refused `REASON_SPLIT_SERIES` |
@@ -170,6 +176,18 @@ first-pass datasets for task A (memory and pickling cost for large trees).
 
 Merged to `main` before the rt-pipeline companion, which calls the flag. Validated on the owner's phantom export
 (a QA phantom series in a MIM test folder) before any patient cohort.
+
+## Amendments (owner, 2026-12-08, after the PR review round)
+
+- A1: D4 amended as above: an unreadable header stops the grouped run. Criteria that said an unreadable file is counted
+  and the run goes on now read: it is counted in the first-pass line and the run stops with `REASON_FIRST_PASS_UNREADABLE`.
+  This also covers a file cut off in the first pass and finished later (the reverse of D9), and a file with a blank
+  PatientID and no UIDs (counted as unreadable).
+- A2: a folder link (symlink or junction) under SRC stops the run with `REASON_FIRST_PASS_LINK`, a D7-class stop; a
+  link inside a hidden folder is skipped with that folder. Added by the review-group-1 fix (a link the walk does not
+  enter would drop that folder's patients uncounted).
+- A3: under `--workers auto` the first pass runs `min(usable_cpus(), pool.MAX_WORKERS)` processes (D11 capped like
+  every other worker count).
 
 ## Deferred
 

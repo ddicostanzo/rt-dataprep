@@ -15,6 +15,7 @@ from rt_dataprep.organize import REASON_INTERNAL as ORGANIZE_REASON_INTERNAL
 from rt_dataprep.organize import (
     REASON_FIRST_PASS_IO,
     REASON_FIRST_PASS_LINK,
+    REASON_FIRST_PASS_UNREADABLE,
     REASON_LOCKED,
     REASON_OUTSIDE_ROOT,
     REASON_OUTSIDE_SRC,
@@ -48,8 +49,9 @@ REASON_NO_INPUT = 'the input root is not a folder (check the first path)'
 SRC_HELP = ('export root, one folder per patient; with --group-by-patient-id, a MIM-style export with patients mixed in study folders '
             '(any folder depth, files directly in the root included)')
 GROUP_HELP = ("group every DICOM file under the export root by its exact PatientID header, not by folder, so an export that mixes patients "
-              "in month and study folders can be organized; a file with a blank PatientID, an unreadable header or a zip archive is counted, not copied; "
-              "a file or folder that cannot be read, or a folder link, stops the run and nothing is copied")
+              "in month and study folders can be organized; a file with a blank PatientID or a zip archive is counted, not copied; "
+              "a file whose header cannot be parsed, a file or folder that cannot be opened, or a folder link outside a hidden folder "
+              "stops the run and nothing is copied")
 OVERWRITE_HELP = "replace a patient's existing output folder once its new output holds at least one successful case"
 
 
@@ -189,7 +191,8 @@ def main(argv=None):
         if str(exc) not in (REASON_OUTSIDE_ORG, REASON_OUTSIDE_INPUT, REASON_NO_STEPS, REASON_RESHAPE_CENTER, REASON_AHE_OPTIONS, REASON_HU_WINDOW,
                             REASON_MASK_RETENTION_LIMIT, REASON_DOSE_RETAINED_LIMIT, REASON_OUTSIDE_SRC, REASON_OUTSIDE_ROOT, REASON_INPUT_INSIDE_OUTPUT,
                             REASON_SIZE, REASON_NO_TRAIN, REASON_OVERLAP, REASON_EXISTS, REASON_COLUMNS, REASON_ROWS, REASON_LEGACY,
-                            REASON_LOCKED, CONVERT_REASON_LOCKED, PREPROCESS_REASON_LOCKED, REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK):
+                            REASON_LOCKED, CONVERT_REASON_LOCKED, PREPROCESS_REASON_LOCKED, REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK,
+                            REASON_FIRST_PASS_UNREADABLE):
             parser.exit(1, unexpected(exc))
         parser.exit(1, f'rt_dataprep: {exc}\n')
     except ConvertAborted:  # the report is written; the text is fixed, nothing of the original reaches the terminal
