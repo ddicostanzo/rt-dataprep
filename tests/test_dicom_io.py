@@ -785,3 +785,396 @@ def test_write_report_jsonl_writes_a_dict_row_as_is_without_padding_and_csv_is_u
                                                    b'{"a": "z", "b": "\\u00e9", "k": {"min": "1", "max": "2"}}\n')
     dicom_io.write_report(tmp_path, 'r.csv', ['a', 'b'], [['1', '2']])
     assert (tmp_path / 'r.csv').read_bytes() == b'a,b\r\n1,2\r\n'
+
+
+# ---------------------------------------------------------------- the grouped-mode header reads (D12): an I/O error is not an unreadable header
+
+IDS_KEYWORDS = ['PatientID', 'SOPInstanceUID', 'SeriesInstanceUID']
+DICOM_SUFFIX = '.' + 'dcm'  # built, not written out: file names in tests are never literals
+
+
+@pytest.fixture(params=['read_header_ids', 'read_header_grouped'])
+def read(request):
+    """The tag-limited first-pass read, then the full second read: both share the I/O and unreadable contract."""
+    return getattr(dicom_io, request.param)
+
+
+def _one_ct(folder, name='slice', **meta):
+    """One synthetic CT slice at folder/<name> plus the DICOM suffix; returns (path, series)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    ct = sd.write_ct_series(folder, [[[1, 2], [3, 4]]], prefix=name, **meta)
+    return ct['paths'][0], ct
+
+
+def _break_rows(path):
+    """Rows (0028,0010, late in the header) is re-typed UL with a 2-byte value: its conversion fails, nothing before it does."""
+    data = path.read_bytes()
+    old = b'(\x00\x10\x00US\x02\x00'
+    assert data.count(old) == 1
+    path.write_bytes(data.replace(old, b'(\x00\x10\x00UL\x02\x00'))
+
+
+def _cut_inside_the_first_element(path, keep=142):
+    """The file cut inside its first element header: pydicom raises (BytesLengthException) for this cut, in a full and a tag-limited read."""
+    path.write_bytes(path.read_bytes()[:keep])
+
+
+class _FailingPreamble:
+    """Wraps a real file; the 132-byte preamble read raises."""
+
+    def __init__(self, handle, error):
+        self.handle, self.error, self.closed_by_us = handle, error, False
+
+    def read(self, *args):
+        raise self.error
+
+    def close(self):
+        self.closed_by_us = True
+        self.handle.close()
+
+    def __getattr__(self, name):
+        return getattr(self.handle, name)
+
+
+def _track_opens(monkeypatch, wrap=None):
+    """dicom_io's own open, spied: the list of handles it returned (wrapped by `wrap` when given)."""
+    handles = []
+
+    def spy(path, *args, **kwargs):
+        handle = builtins.open(path, *args, **kwargs)
+        handle = wrap(handle) if wrap else handle
+        handles.append(handle)
+        return handle
+    monkeypatch.setattr(dicom_io, 'open', spy, raising=False)
+    return handles
+
+
+def _no_leak(error, *secrets):
+    """Nothing of a path, a name or a value in the exception: its text, repr, chain and formatted traceback."""
+    import traceback
+    text = ' '.join([str(error), repr(error), *traceback.format_exception(error)])
+    assert all(secret not in text for secret in secrets)
+    assert _chain(error) == (None, None)
+
+
+def test_read_header_ids_returns_the_three_ids_of_a_valid_file(tmp_path):
+    path, ct = _one_ct(tmp_path / 'SYNTHETIC_folder', patient_id='SYNTHETIC_Case1')
+    ids = dicom_io.read_header_ids(path)
+    assert ids == ('SYNTHETIC_Case1', ct['sop_uids'][0], ct['series_uid'])
+    assert (ids.patient_id, ids.sop_instance_uid, ids.series_instance_uid) == ids
+    assert all(type(value) is str for value in ids)  # plain strings, not pydicom's UID or PN classes: they pickle and compare plainly
+
+
+def test_read_header_ids_asks_pydicom_for_three_tags_and_converts_nothing_else(tmp_path, monkeypatch):
+    path, _ = _one_ct(tmp_path)
+    calls = []
+    real = pydicom.dcmread
+
+    def spy(*args, **kwargs):
+        ds = real(*args, **kwargs)
+        calls.append((kwargs, ds))
+        return ds
+    monkeypatch.setattr(pydicom, 'dcmread', spy)
+    dicom_io.read_header_ids(path)
+    (kwargs, ds), = calls
+    assert kwargs['specific_tags'] == IDS_KEYWORDS and kwargs['stop_before_pixels'] is True
+    assert sorted(ds.keys()) == sorted(pydicom.datadict.tag_for_keyword(k) for k in IDS_KEYWORDS)  # nothing else was read into the dataset
+
+
+def test_read_header_ids_ignores_a_late_value_that_fails_conversion_but_the_full_read_does_not(tmp_path):
+    path, ct = _one_ct(tmp_path, patient_id='SYNTHETIC_Case1')
+    _break_rows(path)
+    ds = pydicom.dcmread(path, stop_before_pixels=True)  # confirms the fixture against pydicom: dcmread is fine, the convert-every-value step fails
+    with pytest.raises(pydicom.errors.BytesLengthException):
+        for element in ds.iterall():
+            _ = element.value
+    assert dicom_io.read_header_ids(path) == ('SYNTHETIC_Case1', ct['sop_uids'][0], ct['series_uid'])
+    with pytest.raises(OSError) as err:
+        dicom_io.read_header_grouped(path)
+    assert type(err.value) is OSError and str(err.value) == dicom_io.REASON_UNREADABLE
+
+
+def test_read_header_grouped_returns_the_full_header_like_read_header_core(tmp_path):
+    path, ct = _one_ct(tmp_path, patient_id='SYNTHETIC_Case1')
+    grouped, core = dicom_io.read_header_grouped(path), read_header_core(path)
+    assert 'PixelData' not in grouped and grouped.Modality == 'CT'
+    assert grouped.to_json_dict() == core.to_json_dict()
+
+
+def test_a_file_cut_inside_the_header_is_unreadable_not_an_io_error(tmp_path, read):
+    path, _ = _one_ct(tmp_path / 'SYNTHETIC_folder', patient_id='SYNTHETIC_Case1')
+    _cut_inside_the_first_element(path)
+    with pytest.raises(OSError) as err:
+        read(path)
+    assert type(err.value) is OSError and str(err.value) == dicom_io.REASON_UNREADABLE  # the same outcome read_header_core gives
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), path.name)
+
+
+@pytest.mark.parametrize('content', [b'SYNTHETIC_ not a dicom file', b'', bytes(128) + b'XXXX'])
+def test_a_file_that_is_not_dicom_is_unreadable(tmp_path, read, content):
+    path = tmp_path / ('notes' + DICOM_SUFFIX)
+    path.write_bytes(content)
+    with pytest.raises(OSError) as err:
+        read(path)
+    assert type(err.value) is OSError and str(err.value) == dicom_io.REASON_UNREADABLE
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), 'notes')
+
+
+def test_an_io_error_is_a_distinct_oserror_subclass_with_a_fixed_reason():
+    error = dicom_io.HeaderIOError(dicom_io.REASON_HEADER_IO)
+    assert isinstance(error, OSError) and type(error) is not OSError  # _worker maps any OSError to the patient's I/O row
+    assert dicom_io.REASON_HEADER_IO != dicom_io.REASON_UNREADABLE
+    assert not isinstance(OSError(dicom_io.REASON_UNREADABLE), dicom_io.HeaderIOError)
+
+
+@pytest.mark.parametrize('error', [PermissionError(errno.EACCES, 'SYNTHETIC_PATH'), FileNotFoundError(errno.ENOENT, 'SYNTHETIC_PATH'),
+                                   OSError(errno.EIO, 'SYNTHETIC_PATH')])
+def test_an_oserror_at_open_is_an_io_error(tmp_path, monkeypatch, read, error):
+    path, _ = _one_ct(tmp_path / 'SYNTHETIC_folder')
+    modes = fail_python_open(monkeypatch, path, error)
+    with pytest.raises(dicom_io.HeaderIOError) as err:
+        read(path)
+    assert modes == ['rb'] and str(err.value) == dicom_io.REASON_HEADER_IO
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), path.name)
+
+
+def test_a_missing_file_is_an_io_error(tmp_path, read):
+    absent = tmp_path / ('SYNTHETIC_absent' + DICOM_SUFFIX)
+    with pytest.raises(dicom_io.HeaderIOError) as err:
+        read(absent)
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), absent.name)
+
+
+@pytest.mark.parametrize('error', [PermissionError(errno.EACCES, 'SYNTHETIC_PATH'), OSError(errno.EIO, 'SYNTHETIC_PATH')])
+def test_an_oserror_reading_the_preamble_is_an_io_error_and_the_file_is_closed(tmp_path, monkeypatch, read, error):
+    path, _ = _one_ct(tmp_path / 'SYNTHETIC_folder')
+    handles = _track_opens(monkeypatch, wrap=lambda handle: _FailingPreamble(handle, error))
+    with pytest.raises(dicom_io.HeaderIOError) as err:
+        read(path)
+    assert str(err.value) == dicom_io.REASON_HEADER_IO
+    assert len(handles) == 1 and handles[0].closed_by_us and handles[0].handle.closed
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), path.name)
+
+
+def test_a_read_closes_its_file_on_success_and_on_an_unreadable_header(tmp_path, monkeypatch, read):
+    good, _ = _one_ct(tmp_path, 'good')
+    bad, _ = _one_ct(tmp_path, 'bad')
+    _cut_inside_the_first_element(bad)
+    handles = _track_opens(monkeypatch)
+    read(good)
+    with pytest.raises(OSError):
+        read(bad)
+    assert len(handles) == 2 and all(handle.closed for handle in handles)
+
+
+@pytest.mark.parametrize('error', [OSError(errno.EIO, 'SYNTHETIC_PATH'), PermissionError(errno.EACCES, 'SYNTHETIC_PATH'), EOFError('SYNTHETIC_PATH'),
+                                   ValueError('SYNTHETIC_PATH'), KeyError('SYNTHETIC_PATH'), pydicom.errors.InvalidDicomError('SYNTHETIC_PATH')])
+def test_any_exception_inside_dcmread_is_the_unreadable_outcome(tmp_path, monkeypatch, read, error):
+    path, _ = _one_ct(tmp_path / 'SYNTHETIC_folder')
+
+    def failing(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(pydicom, 'dcmread', failing)
+    with pytest.raises(OSError) as err:
+        read(path)
+    assert type(err.value) is OSError and str(err.value) == dicom_io.REASON_UNREADABLE  # an OSError inside dcmread is not an I/O error (D12)
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), path.name)
+
+
+class _BadValues(pydicom.Dataset):
+    """A dataset whose tag value access (and its full iteration) raises, as a failed conversion does."""
+
+    def get(self, *args, **kwargs):
+        raise OSError(errno.EIO, 'SYNTHETIC_PATH')
+
+    def iterall(self):
+        raise EOFError('SYNTHETIC_PATH')
+
+
+def test_any_exception_in_a_tag_value_access_is_the_unreadable_outcome(tmp_path, monkeypatch, read):
+    path, _ = _one_ct(tmp_path / 'SYNTHETIC_folder')
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *args, **kwargs: _BadValues())
+    with pytest.raises(OSError) as err:
+        read(path)
+    assert type(err.value) is OSError and str(err.value) == dicom_io.REASON_UNREADABLE
+    _no_leak(err.value, 'SYNTHETIC', str(tmp_path), path.name)
+
+
+def test_an_error_in_our_own_code_propagates_and_is_not_unreadable(tmp_path, monkeypatch):
+    path, _ = _one_ct(tmp_path)
+
+    def bug(*args):
+        raise RuntimeError('our own bug')
+    monkeypatch.setattr(dicom_io, '_ids_from', bug)
+    with pytest.raises(RuntimeError, match='our own bug'):
+        dicom_io.read_header_ids(path)
+
+
+@pytest.mark.parametrize('tags', [{'PatientID': ''}, {'PatientID': '   '}, {'PatientID': None}], ids=['empty', 'spaces', 'missing'])
+def test_a_blank_patient_id_is_reported_as_none(tmp_path, tags):
+    path, ct = _one_ct(tmp_path, tags=tags)
+    ids = dicom_io.read_header_ids(path)
+    assert ids.patient_id is None and ids.sop_instance_uid == ct['sop_uids'][0] and ids.series_instance_uid == ct['series_uid']
+    full = dicom_io.read_header_grouped(path)
+    assert not str(full.get('PatientID', '')).strip()
+
+
+def test_a_patient_id_read_back_as_none_is_blank_too(tmp_path, monkeypatch):
+    path, _ = _one_ct(tmp_path)
+    ds = pydicom.Dataset()
+    ds.PatientID = None  # an empty element whose value is None (pydicom's use_none_as_empty_text_VR_value)
+    ds.SOPInstanceUID = '1.2.3'
+    monkeypatch.setattr(pydicom, 'dcmread', lambda *args, **kwargs: ds)
+    assert dicom_io.read_header_ids(path) == (None, '1.2.3', '')  # a missing UID reads as ''
+
+
+def test_the_patient_id_is_the_exact_header_string(tmp_path):
+    path, _ = _one_ct(tmp_path, patient_id='SYNTHETIC_Case1')
+    other, _ = _one_ct(tmp_path, 'other', patient_id='synthetic_case1')
+    assert dicom_io.read_header_ids(path).patient_id == 'SYNTHETIC_Case1'  # not stripped of case, not sanitized
+    assert dicom_io.read_header_ids(other).patient_id == 'synthetic_case1'
+
+
+def _invalid_series_uid(folder):
+    """A CT whose SeriesInstanceUID is not a valid UID: converting it warns and logs, quoting it, unless pydicom is quiet."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return _one_ct(folder, patient_id='SYNTHETIC_Case1', series_uid='SYNTHETIC_not.a.uid')[0]
+
+
+def _pydicom_state():
+    return pydicom.config.settings.reading_validation_mode, logging.getLogger('pydicom').disabled, list(warnings.filters)
+
+
+def test_pydicom_is_quiet_for_the_whole_access_of_the_tag_limited_read(tmp_path, capfd, caplog):
+    path = _invalid_series_uid(tmp_path / 'SYNTHETIC_folder')
+    with warnings.catch_warnings(record=True) as control, caplog.at_level(logging.DEBUG):  # control: the same access, unquieted, is noisy
+        warnings.simplefilter('always')
+        _ = pydicom.dcmread(path, stop_before_pixels=True, specific_tags=IDS_KEYWORDS).get('SeriesInstanceUID')
+    assert control or caplog.records
+    caplog.clear()
+    capfd.readouterr()
+    before = _pydicom_state()
+    with warnings.catch_warnings(record=True) as caught, caplog.at_level(logging.DEBUG):
+        warnings.simplefilter('always')
+        ids = dicom_io.read_header_ids(path)
+        _ = [ids.patient_id, ids.sop_instance_uid, ids.series_instance_uid]
+    out = capfd.readouterr()
+    assert ids.series_instance_uid == 'SYNTHETIC_not.a.uid'
+    assert caught == [] and caplog.records == [] and (out.out, out.err) == ('', '')
+    assert _pydicom_state() == before
+
+
+def test_pydicom_is_quiet_for_the_whole_access_of_the_full_read_and_later_reads_stay_silent(tmp_path, capfd, caplog):
+    path = tmp_path / ('SYNTHETIC_dose' + DICOM_SUFFIX)
+    sd.write_rtdose(path, [[[1]]], invalid_values=True)
+    with warnings.catch_warnings(record=True) as control, caplog.at_level(logging.DEBUG):
+        warnings.simplefilter('always')
+        for element in pydicom.dcmread(path, stop_before_pixels=True).iterall():
+            _ = element.value
+    assert control or caplog.records
+    caplog.clear()
+    capfd.readouterr()
+    before = _pydicom_state()
+    with warnings.catch_warnings(record=True) as caught, caplog.at_level(logging.DEBUG):
+        warnings.simplefilter('always')
+        ds = dicom_io.read_header_grouped(path)  # no quiet block held by the caller
+        _ = ds.PatientName, ds.StudyDate, ds.SOPInstanceUID, ds.StudyInstanceUID  # cached values: silent
+        for element in ds.iterall():
+            _ = element.value
+    out = capfd.readouterr()
+    assert caught == [] and caplog.records == [] and (out.out, out.err) == ('', '')
+    assert _pydicom_state() == before
+
+
+def test_no_log_record_or_warning_for_any_failure_path(tmp_path, caplog, read):
+    cut, _ = _one_ct(tmp_path / 'SYNTHETIC_folder', 'cut', patient_id='SYNTHETIC_Case1')
+    _cut_inside_the_first_element(cut)
+    late, _ = _one_ct(tmp_path / 'SYNTHETIC_folder', 'late', patient_id='SYNTHETIC_Case1')
+    _break_rows(late)
+    absent = tmp_path / 'SYNTHETIC_folder' / ('absent' + DICOM_SUFFIX)
+    failing = [cut, absent] + ([late] if read is dicom_io.read_header_grouped else [])  # the tag-limited read never touches the late value
+    with warnings.catch_warnings(record=True) as caught, caplog.at_level(logging.DEBUG):
+        warnings.simplefilter('always')
+        for path in failing:
+            with pytest.raises(OSError):
+                read(path)
+    assert caught == [] and caplog.records == []
+
+
+# ---------------------------------------------------------------- characterization: plain organize's report bytes and log lines
+# Pinned before the grouped mode is added (group-by-patient-id plan, task-01) and to stay green through it: without the flag the
+# report is byte-identical and the log lines are the same but for their timing values.
+
+_TIMING_VALUES = re.compile(r'\d+\.\d s')
+_PLAIN_TRUNCATED = (bytes(128) + b'DICM' + b'\x08\x11\x40\x11SQ\x00\x00\xff\xff\xff\xff' + b'\xfe\xff\x00\xe0\xff\xff\xff\xff'
+                    + b'\x08\x00\x16\x00UI\x40\x00ab')  # has the preamble, pydicom cannot parse it
+
+
+def _plain_organize_tree(src):
+    """Five patient folders and an empty one: organized with a plan and an unreadable file, imaging only, mixed ids, blank id, an I/O error."""
+    import numpy as np
+    one = src / 'SYNTHETIC_CHAR_A'
+    one.mkdir(parents=True)
+    ct = sd.write_ct_series(one, np.zeros((3, 4, 4)), patient_id='SYNTHETIC_CHAR_A', series_date='20240105', series_time='100000')
+    meta = dict(patient_id='SYNTHETIC_CHAR_A', study_uid=ct['study_uid'])
+    struct = sd.write_rtstruct(one / ('struct' + DICOM_SUFFIX), ct, **meta)
+    plan = sd.write_rtplan(one / ('plan' + DICOM_SUFFIX), struct, np.zeros((2, 3)), plan_date='20240105', plan_time='110000', **meta)
+    sd.write_rtdose(one / ('dose' + DICOM_SUFFIX), np.ones((1, 2, 2)), plan_sop_uid=plan, **meta)
+    (one / ('bad' + DICOM_SUFFIX)).write_bytes(_PLAIN_TRUNCATED)
+    (one / 'notes.txt').write_text('SYNTHETIC_ note')
+    for name, kwargs in (('SYNTHETIC_CHAR_B', dict(patient_id='SYNTHETIC_CHAR_B')), ('SYNTHETIC_CHAR_IO', dict(patient_id='SYNTHETIC_CHAR_IO')),
+                         ('SYNTHETIC_CHAR_BLANK', dict(tags={'PatientID': ''}))):  # one letter case: the folders sort alike on every platform
+        (src / name).mkdir()
+        sd.write_ct_series(src / name, np.zeros((2, 4, 4)), **kwargs)
+    (src / 'SYNTHETIC_CHAR_MIXED').mkdir()
+    sd.write_ct_series(src / 'SYNTHETIC_CHAR_MIXED', np.zeros((1, 4, 4)), patient_id='SYNTHETIC_CHAR_C', prefix='c')
+    sd.write_ct_series(src / 'SYNTHETIC_CHAR_MIXED', np.zeros((1, 4, 4)), patient_id='SYNTHETIC_CHAR_D', prefix='d')
+    (src / 'SYNTHETIC_CHAR_EMPTY').mkdir()
+
+
+def _organize_logged(src, out, caplog):
+    from rt_dataprep import organize as org
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        org.organize(src, out)
+    texts = [_TIMING_VALUES.sub('<t> s', r.getMessage()) for r in caplog.records]
+    assert [r.name for r in caplog.records] == ['rt_dataprep.organize'] * len(texts)  # nothing from pydicom or elsewhere
+    return (out / 'organize_report.csv').read_bytes(), texts
+
+
+def test_plain_organize_report_bytes_and_log_lines_are_pinned(tmp_path, monkeypatch, caplog):
+    from rt_dataprep import organize as org
+    src, out = tmp_path / 'src', tmp_path / 'out'
+    _plain_organize_tree(src)
+    real = getattr(org, '_has_preamble')  # noqa: B009
+
+    def flaky(path):
+        if 'SYNTHETIC_CHAR_IO' in str(path):
+            raise OSError('x')
+        return real(path)
+    monkeypatch.setattr(org, '_has_preamble', flaky)
+    done = lambda n: f'organize: {n} of 6 patients done'  # noqa: E731
+    report, texts = _organize_logged(src, out, caplog)
+    assert report == (b'patient,plan_count,misc_count,unreadable_count,outcome,reason\r\n'
+                      b'SYNTHETIC_CHAR_A,1,1,1,organized,\r\n'
+                      b'SYNTHETIC_CHAR_B,0,2,0,organized,\r\n'
+                      b'SYNTHETIC_CHAR_BLANK,0,0,0,refused,source folder holds no file with a PatientID\r\n'
+                      b'SYNTHETIC_CHAR_EMPTY,0,0,0,refused,source folder holds no readable DICOM file\r\n'
+                      b'SYNTHETIC_CHAR_IO,0,0,0,refused,' + org.REASON_IO_ERROR.encode() + b'\r\n'
+                      b'SYNTHETIC_CHAR_MIXED,0,0,0,refused,source folder holds more than one PatientID\r\n')
+    assert texts == [
+        done(1), done(2), done(3), done(4), 'organize: ' + org.REASON_IO_ERROR, done(5), done(6),
+        'organize: 6 patient folders, 2 organized, 1 plan folders, 3 misc files, 1 unreadable files, 0 zips, 0 zip members, 0 zips skipped; '
+        '0 replaced, 0 kept',
+        'organize: <t> s total, <t> s reading (summed over patients), <t> s copying (summed over patients), 14 files, workers 1']
+    report, texts = _organize_logged(src, out, caplog)  # a rerun: the two organized folders exist and are skipped
+    assert report == (b'patient,plan_count,misc_count,unreadable_count,outcome,reason\r\n'
+                      b'SYNTHETIC_CHAR_A,0,0,1,skipped,output folder already exists\r\n'
+                      b'SYNTHETIC_CHAR_B,0,0,0,skipped,output folder already exists\r\n'
+                      b'SYNTHETIC_CHAR_BLANK,0,0,0,refused,source folder holds no file with a PatientID\r\n'
+                      b'SYNTHETIC_CHAR_EMPTY,0,0,0,refused,source folder holds no readable DICOM file\r\n'
+                      b'SYNTHETIC_CHAR_IO,0,0,0,refused,' + org.REASON_IO_ERROR.encode() + b'\r\n'
+                      b'SYNTHETIC_CHAR_MIXED,0,0,0,refused,source folder holds more than one PatientID\r\n')
+    assert texts[-2] == ('organize: 6 patient folders, 0 organized, 0 plan folders, 0 misc files, 1 unreadable files, 0 zips, 0 zip members, '
+                         '0 zips skipped; 0 replaced, 0 kept')

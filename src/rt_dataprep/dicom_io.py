@@ -13,11 +13,13 @@ import tempfile
 import time
 import warnings
 from pathlib import Path
+from typing import NamedTuple
 
 import pydicom
 import SimpleITK as sitk
 
 REASON_UNREADABLE = 'DICOM header is unreadable'
+REASON_HEADER_IO = 'DICOM file could not be opened or read'
 REASON_INPUT_INSIDE_OUTPUT = 'with --overwrite, the input root must not be the output root or inside it'
 ALLOCATION_FAILURE = re.compile(
     r'\b(?:failed to allocate\b[^\n]*\bmemory|cannot allocate memory|out of memory|'
@@ -174,6 +176,12 @@ def quiet_call(fn, reason):
     return result
 
 
+def _convert_every_value(ds):
+    """pydicom converts (and validates) a tag's value on first access: touch every element so the values are cached."""
+    for element in ds.iterall():
+        _ = element.value  # the access is the point: it converts and caches
+
+
 def read_header_core(path):
     """
     The Dataset at `path` without pixel data; any failure raises OSError(REASON_UNREADABLE) with no path or value in it.
@@ -183,13 +191,105 @@ def read_header_core(path):
     """
     try:
         ds = pydicom.dcmread(path, stop_before_pixels=True)
-        for element in ds.iterall():
-            _ = element.value  # the access is the point: it converts and caches
+        _convert_every_value(ds)
         return ds
     except Exception:  # InvalidDicomError, truncated file, missing file: all one fixed reason
         pass
     # Raised here, after the except block: inside it, __context__ would carry the original (path-bearing) exception.
     raise OSError(REASON_UNREADABLE)
+
+
+class HeaderIOError(OSError):
+    """
+    A file could not be opened or its preamble read (read_header_ids, read_header_grouped). str() is exactly REASON_HEADER_IO: no
+    path, errno text or value. It is an OSError (a worker maps any OSError to its fixed I/O reason), so catch it before a plain
+    OSError: that one, OSError(REASON_UNREADABLE), is the unreadable outcome (a failure inside pydicom).
+    """
+
+
+class HeaderIds(NamedTuple):
+    """patient_id: the exact header string, None when the header has no PatientID or it is blank; the UIDs are '' when absent."""
+    patient_id: str | None
+    sop_instance_uid: str
+    series_instance_uid: str
+
+
+_ID_KEYWORDS = ['PatientID', 'SOPInstanceUID', 'SeriesInstanceUID']
+_PREAMBLE_BYTES = 132  # 128 preamble + DICM
+
+
+def _open_header(path):
+    """The file at `path`, open for binary reading with its preamble read and the position back at 0; HeaderIOError for an OSError doing any of that."""
+    failed, handle = False, None
+    try:
+        handle = open(path, 'rb')
+        handle.read(_PREAMBLE_BYTES)  # an I/O error here is the file's, not the header's: dcmread would hide it as bad DICOM
+        handle.seek(0)
+    except OSError:
+        failed = True
+    if failed:  # raised here, after the except block: nothing of the original (it names the path) is chained
+        _close(handle)
+        raise HeaderIOError(REASON_HEADER_IO)
+    return handle
+
+
+def _close(handle):
+    if handle is not None:
+        with contextlib.suppress(OSError):  # a read-only handle: nothing to lose, and the answer is already known
+            handle.close()
+
+
+def _read_dataset(path, read):
+    """
+    read(handle) with the file at `path` open, pydicom quiet for the whole of it (dcmread, value conversion included).
+    HeaderIOError for an OSError at open or in the preamble; OSError(REASON_UNREADABLE) for anything raised inside `read`
+    (pydicom's own errors, OSError subclasses and EOFError included): `read` holds third-party access only, nothing of ours.
+    """
+    handle = _open_header(path)
+    failed, result = False, None
+    try:
+        with _pydicom_quiet():
+            result = read(handle)
+    except Exception:  # no `as`, nothing kept: pydicom's text quotes values and paths
+        failed = True
+    finally:
+        _close(handle)
+    if failed:
+        raise OSError(REASON_UNREADABLE)
+    return result
+
+
+def _ids_from(values):
+    """HeaderIds from the three raw tag values (None for an absent one): a blank PatientID (None, '' or whitespace) is None."""
+    patient, sop, series = (None if value is None else str(value) for value in values)
+    return HeaderIds(patient if patient is not None and patient.strip() else None, sop or '', series or '')
+
+
+def read_header_ids(path):
+    """
+    HeaderIds of the DICOM file at `path`, reading and converting only PatientID, SOPInstanceUID and SeriesInstanceUID
+    (pydicom specific_tags; no other element is converted, so a bad value elsewhere does not matter here).
+
+    HeaderIOError: the file cannot be opened or its preamble read. OSError(REASON_UNREADABLE): not DICOM, or pydicom raised
+    anything while reading. An error of ours (the normalising step) is not caught. Pydicom is quiet for the whole access.
+    """
+    def read(handle):
+        ds = pydicom.dcmread(handle, stop_before_pixels=True, specific_tags=_ID_KEYWORDS)
+        return [ds.get(keyword) for keyword in _ID_KEYWORDS]  # the value conversion happens here
+    return _ids_from(_read_dataset(path, read))
+
+
+def read_header_grouped(path):
+    """
+    The Dataset at `path` without pixel data, every value converted, as read_header_core, but with the I/O error told apart:
+    HeaderIOError for an OSError at open or in the preamble read, OSError(REASON_UNREADABLE) for anything raised inside
+    pydicom (dcmread or a value conversion). Pydicom is quiet for the whole access, so no caller needs a quiet block.
+    """
+    def read(handle):
+        ds = pydicom.dcmread(handle, stop_before_pixels=True)
+        _convert_every_value(ds)
+        return ds
+    return _read_dataset(path, read)
 
 
 # Ported from DICOM_Transport src/common.py. Everything outside this set becomes "_".

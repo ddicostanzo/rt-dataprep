@@ -17,6 +17,7 @@ import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from rt_dataprep import convert, dicom_io, pool
 from rt_dataprep.dicom_io import sanitize_path_component, write_report
@@ -38,10 +39,23 @@ REASON_NO_SOP_UID = 'a DICOM file has no or an empty SOPInstanceUID'
 REASON_INTERNAL = 'an unexpected error stopped the organizing; the report lists what was finished'
 REASON_ZIP_TOO_LARGE = 'zip archives in the source folder exceed the size or member cap; nothing kept'
 REASON_ZIP_UNREADABLE = 'a zip archive in the source folder cannot be read safely; nothing kept'
+REASON_FIRST_PASS_IO = 'a folder or file of the source tree could not be listed or read; nothing was copied'  # the grouped first pass's D7 stop (ValueError)
+# Grouped mode reads every file under SRC, so a folder link it did not enter would drop that folder's patients uncounted
+# (plain organize follows a linked top-level patient folder; os.walk never enters a linked sub-folder). It stops instead.
+REASON_FIRST_PASS_LINK = 'the source tree holds a folder link, which grouped organize does not follow; nothing was copied'
+# A file whose header does not parse names no patient, so it could be a slice of any of them (an export still being written): grouped
+# mode stops rather than publish a patient short with no sign on its row (the spec's safety rule; amended D4).
+REASON_FIRST_PASS_UNREADABLE = ('the source tree holds a file whose DICOM header cannot be read (is the export still being written?); '
+                                'nothing was copied')
+# Grouped mode reads a patient's files twice (the first pass, then task A); a change between the reads refuses that patient and the run goes on.
+REASON_SOURCE_CHANGED = 'source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient'  # D9
+REASON_FULL_READ_FAILED = 'a header is unreadable on the full read; nothing kept for this patient'  # D10: the tag-limited first read had passed it
 REASON_LOCKED = 'another organize run holds the output root lock'
 LOCK_NAME = '.organize.lock'
 WARN_NO_LOCK = 'organize: the output root cannot be locked here; running without a lock and without removing leftover staging'
 WARN_STAGING_LEFT = 'organize: %d item(s) of the staging folder under the output root could not be removed; the next run removes them'
+FIRST_PASS_BATCH = 128  # files per grouped first-pass task (tag reads are small); a batch may span folders: MIM has few, very large ones
+_FIRST_PASS_LABEL = Path('first-pass')  # _worker names a failure row from its folder argument; a first-pass row is never reported
 MAX_UNZIP_BYTES = 16 * 2**30  # declared bytes of all zips in one source folder
 MAX_ZIP_MEMBERS = 200_000  # non-directory members of all zips in one source folder
 _ZIP_METHODS = {0, 8}  # stored, deflate: zipfile bounds bzip2/lzma output only on recent patch releases (#243)
@@ -77,12 +91,17 @@ class OrganizeReport:
     rows: list
 
 
-def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False, _read_fn=None, _copy_fn=None):
+def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False, group_by_patient_id=False, _read_fn=None, _copy_fn=None):
     """
     Sort every patient folder under src_root into out_root and write organize_report.csv.
 
     workers: patient processes, one patient per process, or 'auto' to size N from the first organized patient's peak memory; the output is the same for any N.
-    _read_fn, _copy_fn: internal test seams, replace the per-patient read (task A) and copy (task B) only (module-level, picklable).
+    group_by_patient_id: a first pass groups every DICOM file under src_root, at any depth, by its exact PatientID header, and each patient
+    (a Unit) takes the place of a folder (an export that mixes patients in month and study folders). Blank-ID and zipped files are
+    counted, never copied. ValueError(REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK or REASON_FIRST_PASS_UNREADABLE) stops the run before
+    anything is copied, the empty report written.
+    _read_fn, _copy_fn: internal test seams, replace the per-patient read (task A) and copy (task B) only (module-level, picklable). In grouped
+    mode they take the Unit where they take a folder, and _read_fn gets the first pass's blank (SOPInstanceUID, SeriesInstanceUID) pairs as a last argument.
     """
     src_root, out_root = Path(src_root), Path(out_root)
     if out_root.resolve().is_relative_to(src_root.resolve()):  # before any mkdir: it would be walked as a patient folder
@@ -100,7 +119,7 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
     except BaseException:
         _unlock(lock)
         raise
-    read_fn, copy_fn = _read_fn or _read_patient, _copy_fn or _copy_patient
+    read_fn, copy_fn = _read_fn or (_read_unit if group_by_patient_id else _read_patient), _copy_fn or _copy_patient
     claimed = set()  # casefolded output names taken in this run: a case-insensitive filesystem would merge them
     done, held = {}, {}  # folder index -> its row; index -> (reading s, files walked, row, output name) of a patient whose copy is under way
     statuses = {}  # casefolded output name -> 'replaced'/'kept': one count per output folder, whatever number of source folders map to it
@@ -179,8 +198,16 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
     started = time.monotonic()
     try:
         try:
-            folders = sorted(p for p in src_root.iterdir() if p.is_dir() and not p.name.startswith('.'))  # .X.partial too
-            tasks = [pool.Task(_worker, (read_fn, folder, exclude_models, None if overwrite else out_root, staging_parent)) for folder in folders]
+            if group_by_patient_id:  # D2: a unit (one PatientID) takes the place of a folder everywhere below
+                first = _first_pass(src_root, workers)  # after the root checks, the lock and the staging: a stop here still writes the empty report
+                folders, extra = first.units, (first.blank_series,)
+                zip_counts[2] += first.zips  # first-pass zips go in the zips-skipped slot
+                if first.unreadable:  # amended D4: inside this try, so the empty report is written and the staging removed
+                    raise ValueError(REASON_FIRST_PASS_UNREADABLE)
+            else:
+                folders = sorted(p for p in src_root.iterdir() if p.is_dir() and not p.name.startswith('.'))  # .X.partial too
+                extra = ()
+            tasks = [pool.Task(_worker, (read_fn, folder, exclude_models, None if overwrite else out_root, staging_parent, *extra)) for folder in folders]
             workers = pool.run_auto(workers, tasks, handle, lambda k: k in done and done[k].outcome == OUTCOME_ORGANIZED)  # an int from here on
         finally:  # Ctrl-C too: the report lists what was done, written before the cleanup so a Ctrl-C there cannot skip it (#319)
             try:
@@ -229,7 +256,8 @@ def _drop(path):
 
 
 def _failure_row(folder, reason):
-    return PatientRow(sanitize_path_component(folder.name), 0, 0, 0, OUTCOME_REFUSED, reason)
+    """The refusal row of a patient that never reached a name of its own: a Unit (grouped) is named from its sanitized PatientID, a folder from its name."""
+    return PatientRow(folder.name if isinstance(folder, Unit) else sanitize_path_component(folder.name), 0, 0, 0, OUTCOME_REFUSED, reason)
 
 
 def _worker(fn, folder, *args):
@@ -295,21 +323,62 @@ def _read_folder(exclude_models, skip_root, folder, started, loose, staged, walk
         name = sanitize_path_component(folder.name)
         return name, (PatientRow(name, 0, 0, unreadable, OUTCOME_REFUSED, reason), False), [], [], unreadable, walked, reading
     name = sanitize_path_component(ids.pop())
+    return _plan_patient(name, headers, {_pair(ds) for _, ds in blank}, [path for path, _ in blank] + bad, exclude_models, skip_root, unreadable, walked, reading)
+
+
+def _pair(ds):
+    return str(ds.get('SOPInstanceUID', '')), str(ds.get('SeriesInstanceUID', ''))  # a SOP alone may collide (#81)
+
+
+def _plan_patient(name, headers, blank_pairs, left_over, exclude_models, skip_root, unreadable, walked, reading):
+    """
+    The first seven fields of _read_patient's result for one patient whose single PatientID is settled: `headers` are its files with a PatientID,
+    `blank_pairs` the (SOPInstanceUID, SeriesInstanceUID) of the blank-ID files (the split-series guard), `left_over` the paths that follow
+    _group's own into misc_files (a folder's blank-ID and unreadable files; none in grouped mode, where those are counted and not copied).
+    """
     refused = lambda reason: (name, (PatientRow(name, 0, 0, unreadable, OUTCOME_REFUSED, reason), True), [], [], unreadable, walked, reading)  # noqa: E731
     if any(not str(ds.get('SOPInstanceUID', '')).strip() for _, ds in headers):  # type 1; grouping and dedup key on it
         return refused(REASON_NO_SOP_UID)
     # A blank or whitespace UID is no series, and a blank-id copy of a slice already present takes nothing away (#71).
-    series_of = lambda items: {u for _, ds in items if (u := str(ds.get('SeriesInstanceUID', ''))).strip()}  # noqa: E731
-    pair = lambda ds: (str(ds.get('SOPInstanceUID', '')), str(ds.get('SeriesInstanceUID', '')))  # noqa: E731 (a SOP alone may collide, #81)
-    present = {pair(ds) for _, ds in headers}
-    extra = [(path, ds) for path, ds in blank if pair(ds) not in present]
-    if series_of(extra) & series_of(headers):  # a series split between blank and real ids would be placed short
+    present = {_pair(ds) for _, ds in headers}
+    extra = {series for _, series in blank_pairs - present if series.strip()}
+    if extra & {u for _, ds in headers if (u := str(ds.get('SeriesInstanceUID', ''))).strip()}:  # a series split between blank and real ids would be placed short
         return refused(REASON_SPLIT_SERIES)
     if skip_root is not None and os.path.lexists(skip_root / name):  # #180: a patient the parent will skip is not grouped
         return name, None, None, [], unreadable, walked, reading
     cases, misc = _group(headers, exclude_models)
-    misc += [path for path, _ in blank] + bad
+    misc += left_over
     return name, None, cases, misc, unreadable, walked, reading
+
+
+def _read_unit(unit, exclude_models, skip_root, _staging_parent, blank_series):
+    """
+    Grouped task A: _read_patient's result for one Unit, read from the unit's own paths only (no walk, no zip staging: staging None, zips 0).
+    Every file is read in full (D9, D10); `blank_series` is the first pass's blank-ID (SOPInstanceUID, SeriesInstanceUID) set (D8). The unit's
+    sanitized PatientID names every row. Refused, the run going on: a file that is blank or holds another PatientID than the first pass saw,
+    compared as the exact str(ds.get('PatientID', '')) (REASON_SOURCE_CHANGED, D9); else a file that no longer reads in full (REASON_FULL_READ_FAILED, D10).
+    An OSError from open or the preamble read (dicom_io.HeaderIOError) propagates: _worker makes it the patient's REASON_IO_ERROR row.
+    """
+    started = time.monotonic()
+    headers, changed, unreadable = [], False, False
+    for path in unit.paths:
+        try:
+            ds = dicom_io.read_header_grouped(path)  # quiet for the whole access
+        except dicom_io.HeaderIOError:  # an OSError subclass: before the plain OSError below
+            raise
+        except OSError:  # OSError(REASON_UNREADABLE): pydicom-origin, not an I/O error
+            unreadable = True
+            continue
+        if str(ds.get('PatientID', '')) != unit.patient_id:  # the exact id, never the sanitized name
+            changed = True
+        headers.append((path, ds))
+    reading, walked = time.monotonic() - started, len(unit.paths)
+    for failed, reason in ((changed, REASON_SOURCE_CHANGED), (unreadable, REASON_FULL_READ_FAILED)):
+        if failed:
+            return unit.name, (PatientRow(unit.name, 0, 0, 0, OUTCOME_REFUSED, reason), True), [], [], 0, walked, reading, None, 0, 0, 0
+    with dicom_io._pydicom_quiet():
+        result = _plan_patient(unit.name, headers, blank_series, [], exclude_models, skip_root, 0, walked, reading)
+    return (*result, None, 0, 0, 0)
 
 
 def _copy_patient(folder, out_root, name, cases, misc, overwrite, staging=None):
@@ -364,6 +433,32 @@ def _walk(folder):
         yield from (Path(top) / name for name in files)
 
 
+class _FolderLink(Exception):
+    """A non-hidden folder link met by _walk_grouped; carries nothing (its path would name a patient or a study)."""
+
+
+def _is_folder_link(path):
+    """A symlink to a folder, or a Windows junction (not a symlink to os.path.islink, and entered by os.walk)."""
+    return os.path.islink(path) or getattr(os.path, 'isjunction', lambda _: False)(path)
+
+
+def _walk_grouped(folder):
+    """
+    _walk for the grouped first pass: every file under `folder`, hidden folders skipped. A non-hidden folder link raises
+    _FolderLink (its files would otherwise be lost uncounted, or a junction cycle walked forever); an unlistable folder
+    raises OSError. Returns a list, so a raise comes before any file is read.
+    """
+    def fail(error):
+        raise error
+    paths = []
+    for top, dirs, files in os.walk(folder, onerror=fail):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        if any(_is_folder_link(os.path.join(top, d)) for d in dirs):
+            raise _FolderLink
+        paths += [Path(top) / name for name in files]
+    return paths
+
+
 def _has_preamble(path):
     """'dicom' for a regular file whose bytes 128-131 are DICM, whatever its name (#10); 'zip' for PK\\x03\\x04 first; else None."""
     if not path.is_file():
@@ -371,6 +466,104 @@ def _has_preamble(path):
     with open(path, 'rb') as handle:
         head = handle.read(132)
     return 'dicom' if head[128:] == b'DICM' else 'zip' if head[:4] == b'PK\x03\x04' else None
+
+
+class Unit(NamedTuple):
+    """One patient of a grouped run: every DICOM file under SRC whose header holds this exact PatientID."""
+    patient_id: str  # the exact header string: in memory only, never in a log line or an exception
+    name: str  # sanitize_path_component(patient_id)
+    paths: list  # sorted
+
+
+class FirstPass(NamedTuple):
+    units: list  # [Unit], ordered by the exact patient_id string
+    blank_series: frozenset  # {(SOPInstanceUID, SeriesInstanceUID)} of every blank-ID file (the split-series guard, D8)
+    blank: int  # DICOM files with a blank PatientID: in no unit
+    unreadable: int  # files with the preamble whose tag-limited header read fails: in no unit
+    zips: int  # zip archives: not opened
+    walked: int  # every file the walk saw (hidden folders excluded)
+
+
+def _first_pass(src_root, workers):
+    """
+    The grouped first pass (D2-D5, D7, D8, D11): walk `src_root`, classify every file by its preamble and read PatientID, SOPInstanceUID
+    and SeriesInstanceUID of each DICOM file with a tag-limited read, in batches of FIRST_PASS_BATCH files spread over the pool.
+    `workers`: 'auto' runs usable_cpus() processes, at most pool.MAX_WORKERS (these are small reads: no memory probe), an int is used as given.
+    Returns a FirstPass. ValueError(REASON_FIRST_PASS_IO) when a folder cannot be listed or any file hits an I/O error (including a
+    REASON_IO_ERROR row from _worker); OrganizeAborted(REASON_INTERNAL) after a pool.Failed or Stop (only the type name is logged).
+    Nothing here puts a PatientID, folder name or path in a log line or an exception.
+    """
+    stop = None
+    try:
+        paths = sorted(_walk_grouped(src_root))
+    except _FolderLink:
+        stop = REASON_FIRST_PASS_LINK
+    except OSError:  # its message names the folder
+        stop = REASON_FIRST_PASS_IO
+    if stop is not None:  # raised here, after the except block: nothing of the original is chained
+        raise ValueError(stop)
+    count = min(pool.usable_cpus(), pool.MAX_WORKERS) if workers == 'auto' else workers  # the same cap as every other worker count
+    tasks = [pool.Task(_worker, (_read_batch, _FIRST_PASS_LABEL, paths[i:i + FIRST_PASS_BATCH])) for i in range(0, len(paths), FIRST_PASS_BATCH)]
+    by_id, pairs, blank, unreadable, zips = defaultdict(list), set(), 0, 0, 0
+    failures = []  # reasons: REASON_IO_ERROR rows from _worker, else REASON_INTERNAL
+
+    def handle(i, result):
+        nonlocal blank, unreadable, zips
+        if isinstance(result, pool.Failed):  # escaped the worker wrapper: only the type name is known
+            log.error('organize: %s: %s', REASON_INTERNAL, result.type_name)
+            failures.append(REASON_INTERNAL)
+            return pool.ABORT
+        value, failure = result
+        if failure is not None:  # already logged by _worker (fixed reason; or type and crash site)
+            failures.append(failure.reason)
+            return pool.ABORT  # no further batch is submitted
+        ids, blank_pairs, bad, skipped = value
+        for path, patient_id in ids:
+            by_id[patient_id].append(path)
+        pairs.update(blank_pairs)
+        blank, unreadable, zips = blank + len(blank_pairs), unreadable + bad, zips + skipped
+        return None
+
+    pool.run(count, tasks, handle)
+    if any(reason != REASON_IO_ERROR for reason in failures):
+        raise OrganizeAborted(REASON_INTERNAL)
+    if failures:
+        raise ValueError(REASON_FIRST_PASS_IO)
+    units = [Unit(patient_id, sanitize_path_component(patient_id), sorted(by_id[patient_id])) for patient_id in sorted(by_id)]
+    log.info('organize: first pass: %d files, %d patients, %d blank ID, %d unreadable, %d zips skipped, workers %d',
+             len(paths), len(units), blank, unreadable, zips, count)  # counts only
+    return FirstPass(units, frozenset(pairs), blank, unreadable, zips, len(paths))
+
+
+def _read_batch(_label, paths):
+    """
+    First-pass task for one batch of files: ([(path, exact PatientID)], [(SOPInstanceUID, SeriesInstanceUID) of blank-ID files],
+    unreadable count, zip count). An OSError from the preamble check or a HeaderIOError propagates (D7: _worker makes it the I/O row);
+    a plain OSError from read_header_ids is pydicom-origin (D4). A tag-limited read with no PatientID, SOPInstanceUID or
+    SeriesInstanceUID at all is unreadable, not blank: pydicom reads a file cut at bytes 132-140 as an empty dataset.
+    """
+    ids, blank, unreadable, zips = [], [], 0, 0
+    for path in paths:
+        os.stat(path)  # a file gone since the walk, or a dangling link, raises here (D7) instead of being skipped uncounted
+        kind = _has_preamble(path)
+        if kind == 'zip':
+            zips += 1
+        if kind != 'dicom':
+            continue
+        try:
+            found = dicom_io.read_header_ids(path)
+        except dicom_io.HeaderIOError:  # an OSError subclass: before the plain OSError below
+            raise
+        except OSError:  # OSError(REASON_UNREADABLE): not parseable
+            unreadable += 1
+            continue
+        if found.patient_id is not None:
+            ids.append((path, found.patient_id))
+        elif found.sop_instance_uid or found.series_instance_uid:
+            blank.append((found.sop_instance_uid, found.series_instance_uid))
+        else:
+            unreadable += 1
+    return ids, blank, unreadable, zips
 
 
 def _zip_scan(path):
