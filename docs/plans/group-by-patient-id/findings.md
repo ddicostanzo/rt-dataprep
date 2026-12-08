@@ -236,3 +236,12 @@ Decisions:
 Gotchas:
 - `blank_id=True` in `build_mim_layout` makes patient A's series split (D8), so A is refused in a run; the happy-path CLI test leaves it out.
 - argparse wraps help at hyphens, so help tests set COLUMNS=300 before `--help`.
+
+## review-group-3
+
+Wave review over task-04 (Opus, fresh context): no BLOCKING, no WARNING. All six ValueError stops a grouped run can raise are on the CLI's fixed-message list; plain call unchanged.
+
+Deferred NOTEs (to the review round / `hardening`):
+- `GROUP_HELP` says an unreadable header is counted and a file that cannot be read stops the run; the split is parse failure (counted) vs OSError opening/reading (stop). Clearer wording: "a file that cannot be opened". task-06's README must state this split plainly.
+- `GROUP_HELP` does not say a folder link inside a hidden folder is skipped; task-06's README should.
+- `test_a_plain_run_on_a_mixed_layout_is_not_grouped` asserts only that 'first pass' is absent; no return code or report-row check.
