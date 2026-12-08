@@ -145,3 +145,19 @@ Gotchas:
   (no pixel data, file named by SOPInstanceUID, no extension). With `blank_id=True` one blank file sits in patient A's series `a1` (a split series for the D8 task); `truncated=True`
   adds one file cut at 142 and one at 136 (the whole file it was cut from is removed). Files are written with `synthetic_dicom._dataset/_save` (private helpers, same test package).
 - No test changes a real ACL: the unlistable folder is simulated with `os.scandir`, I/O errors by patching `organize._has_preamble`, `dicom_io.open`, `dicom_io.read_header_ids` or `organize._read_batch`.
+
+## review-group-1
+
+Wave review over task-02 (Opus, fresh context). Fixed by the orchestrator in `fix(review): group-1 ...`.
+
+- BLOCKING (fixed): a folder link (directory symlink or junction) under SRC was silently not walked, so its files were neither organized nor counted. The grouped first pass now
+  walks with `_walk_grouped` (hidden folders still skipped) and stops on any non-hidden folder link with the new
+  `REASON_FIRST_PASS_LINK = 'the source tree holds a folder link, which grouped organize does not follow; nothing was copied'` (`ValueError`, no chain). A linked hidden folder is skipped.
+  **task-04 must add `REASON_FIRST_PASS_LINK` (and `REASON_FIRST_PASS_IO`) to the CLI's fixed-message ValueError list.**
+- WARNING (fixed): a file that vanished between the walk and its batch (or a dangling file link) fell through as non-DICOM and was lost uncounted. `_read_batch` now `os.stat`s each
+  path first; an OSError there is the D7 stop (`REASON_FIRST_PASS_IO`).
+- Tests: linked month folder, deeper linked folder, `os.path.islink` monkeypatch, linked hidden folder skipped, vanishing file, dangling file link (skips where the host cannot make a
+  file symlink). Folder links are made with `_winapi.CreateJunction` on Windows (no privilege needed).
+- Deferred NOTEs (to the review round / `hardening`): `_convert_every_value` sits inside the catch-all; no test for an OSError from `seek(0)`; PatientID keys holding a backslash or
+  read as UN; the characterization test pins only one rerun line; a DICOM file without a preamble adds only to `walked`.
+- **task-03 requirement:** add a test that two PatientIDs differing only by whitespace collide on the name claim (one organized, one `REASON_NAME_CLAIMED`).

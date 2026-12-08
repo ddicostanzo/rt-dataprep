@@ -365,3 +365,80 @@ def test_the_first_pass_never_changes_the_source_tree(tmp_path):
     before = state()
     first_pass(layout.root, 2)
     assert state() == before
+
+
+# ---------------------------------------------------------------- folder links and vanished files (wave review group 1)
+
+def make_folder_link(link, target):
+    """A folder link at `link` pointing at `target`: a junction where Windows allows one without privilege, else a symlink."""
+    try:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    except (ImportError, AttributeError, OSError):
+        pass
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip('this host can create neither a junction nor a folder symlink')
+
+
+def stops_on_link(root):
+    with pytest.raises(ValueError) as stop:
+        first_pass(root)
+    assert str(stop.value) == org.REASON_FIRST_PASS_LINK
+    assert stop.value.__cause__ is None and stop.value.__context__ is None
+
+
+def test_a_linked_month_folder_under_src_stops_the_first_pass_instead_of_being_lost(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    elsewhere = ml.build_mim_layout(tmp_path / 'elsewhere')
+    make_folder_link(layout.root / 'linked__Studies', elsewhere.root / ml.MONTHS[0])
+    caplog.set_level(logging.DEBUG)
+    stops_on_link(layout.root)
+    no_names_in_logs(caplog, layout)
+
+
+def test_a_linked_folder_deeper_down_stops_the_first_pass(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    elsewhere = ml.build_mim_layout(tmp_path / 'elsewhere')
+    study = next(p for p in (layout.root / ml.MONTHS[0]).iterdir() if p.is_dir())
+    make_folder_link(study / 'linked', next(p for p in (elsewhere.root / ml.MONTHS[0]).iterdir() if p.is_dir()))
+    stops_on_link(layout.root)
+
+
+def test_a_folder_reported_as_a_link_stops_the_first_pass(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = os.path.islink
+    monkeypatch.setattr(os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real(p))
+    stops_on_link(layout.root)
+
+
+def test_a_linked_hidden_folder_is_skipped_like_any_hidden_folder(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    elsewhere = ml.build_mim_layout(tmp_path / 'elsewhere')
+    make_folder_link(layout.root / '.linked', elsewhere.root / ml.MONTHS[0])
+    assert as_tuples(first_pass(layout.root).units) == layout.units()
+
+
+def test_a_file_that_vanishes_after_the_walk_stops_the_first_pass(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    victim, real = layout.files[ml.PATIENT_A][1], org._walk_grouped
+
+    def walk(folder):
+        paths = list(real(folder))
+        victim.unlink()  # deleted between the walk and the read
+        return paths
+    monkeypatch.setattr(org, '_walk_grouped', walk)
+    caplog.set_level(logging.DEBUG)
+    stops(layout.root)
+    no_names_in_logs(caplog, layout)
+
+
+def test_a_dangling_file_link_stops_the_first_pass(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    try:
+        os.symlink(tmp_path / 'nowhere.bin', layout.root / ml.MONTHS[0] / 'dangling.bin')
+    except (OSError, NotImplementedError):
+        pytest.skip('symlinks cannot be created on this host')
+    stops(layout.root)

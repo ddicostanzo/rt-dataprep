@@ -40,13 +40,16 @@ REASON_INTERNAL = 'an unexpected error stopped the organizing; the report lists 
 REASON_ZIP_TOO_LARGE = 'zip archives in the source folder exceed the size or member cap; nothing kept'
 REASON_ZIP_UNREADABLE = 'a zip archive in the source folder cannot be read safely; nothing kept'
 REASON_FIRST_PASS_IO = 'a folder or file of the source tree could not be listed or read; nothing was copied'  # the grouped first pass's D7 stop (ValueError)
+# Grouped mode reads every file under SRC, so a folder link it did not enter would drop that folder's patients uncounted
+# (plain organize follows a linked top-level patient folder; os.walk never enters a linked sub-folder). It stops instead.
+REASON_FIRST_PASS_LINK = 'the source tree holds a folder link, which grouped organize does not follow; nothing was copied'
 REASON_LOCKED = 'another organize run holds the output root lock'
 LOCK_NAME = '.organize.lock'
 WARN_NO_LOCK = 'organize: the output root cannot be locked here; running without a lock and without removing leftover staging'
 WARN_STAGING_LEFT = 'organize: %d item(s) of the staging folder under the output root could not be removed; the next run removes them'
 FIRST_PASS_BATCH = 128  # files per grouped first-pass task (tag reads are small); a batch may span folders: MIM has few, very large ones
 _FIRST_PASS_LABEL = Path('first-pass')  # _worker names a failure row from its folder argument; a first-pass row is never reported
-MAX_UNZIP_BYTES = 16 * 2**30 # declared bytes of all zips in one source folder
+MAX_UNZIP_BYTES = 16 * 2**30  # declared bytes of all zips in one source folder
 MAX_ZIP_MEMBERS = 200_000  # non-directory members of all zips in one source folder
 _ZIP_METHODS = {0, 8}  # stored, deflate: zipfile bounds bzip2/lzma output only on recent patch releases (#243)
 _ZIP_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError, NotImplementedError, RuntimeError)
@@ -368,6 +371,32 @@ def _walk(folder):
         yield from (Path(top) / name for name in files)
 
 
+class _FolderLink(Exception):
+    """A non-hidden folder link met by _walk_grouped; carries nothing (its path would name a patient or a study)."""
+
+
+def _is_folder_link(path):
+    """A symlink to a folder, or a Windows junction (not a symlink to os.path.islink, and entered by os.walk)."""
+    return os.path.islink(path) or getattr(os.path, 'isjunction', lambda _: False)(path)
+
+
+def _walk_grouped(folder):
+    """
+    _walk for the grouped first pass: every file under `folder`, hidden folders skipped. A non-hidden folder link raises
+    _FolderLink (its files would otherwise be lost uncounted, or a junction cycle walked forever); an unlistable folder
+    raises OSError. Returns a list, so a raise comes before any file is read.
+    """
+    def fail(error):
+        raise error
+    paths = []
+    for top, dirs, files in os.walk(folder, onerror=fail):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        if any(_is_folder_link(os.path.join(top, d)) for d in dirs):
+            raise _FolderLink
+        paths += [Path(top) / name for name in files]
+    return paths
+
+
 def _has_preamble(path):
     """'dicom' for a regular file whose bytes 128-131 are DICM, whatever its name (#10); 'zip' for PK\\x03\\x04 first; else None."""
     if not path.is_file():
@@ -402,12 +431,15 @@ def _first_pass(src_root, workers):
     REASON_IO_ERROR row from _worker); OrganizeAborted(REASON_INTERNAL) after a pool.Failed or Stop (only the type name is logged).
     Nothing here puts a PatientID, folder name or path in a log line or an exception.
     """
+    stop = None
     try:
-        paths = sorted(_walk(src_root))
+        paths = sorted(_walk_grouped(src_root))
+    except _FolderLink:
+        stop = REASON_FIRST_PASS_LINK
     except OSError:  # its message names the folder
-        paths = None
-    if paths is None:  # raised here, after the except block: nothing of the original is chained
-        raise ValueError(REASON_FIRST_PASS_IO)
+        stop = REASON_FIRST_PASS_IO
+    if stop is not None:  # raised here, after the except block: nothing of the original is chained
+        raise ValueError(stop)
     count = pool.usable_cpus() if workers == 'auto' else workers
     tasks = [pool.Task(_worker, (_read_batch, _FIRST_PASS_LABEL, paths[i:i + FIRST_PASS_BATCH])) for i in range(0, len(paths), FIRST_PASS_BATCH)]
     by_id, pairs, blank, unreadable, zips = defaultdict(list), set(), 0, 0, 0
@@ -450,6 +482,7 @@ def _read_batch(_label, paths):
     """
     ids, blank, unreadable, zips = [], [], 0, 0
     for path in paths:
+        os.stat(path)  # a file gone since the walk, or a dangling link, raises here (D7) instead of being skipped uncounted
         kind = _has_preamble(path)
         if kind == 'zip':
             zips += 1
