@@ -301,6 +301,14 @@ def test_auto_uses_usable_cpus_processes(tmp_path, monkeypatch):
     assert [workers for workers, _ in calls] == [3]
 
 
+def test_auto_is_capped_at_max_workers_like_every_other_worker_count(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    monkeypatch.setattr(pool, 'usable_cpus', lambda: pool.MAX_WORKERS * 2)  # a large HPC node
+    calls = record_pool(monkeypatch)
+    first_pass(layout.root, 'auto')
+    assert [workers for workers, _ in calls] == [pool.MAX_WORKERS]
+
+
 @pytest.mark.parametrize('workers', [1, 2, 5])
 def test_an_explicit_worker_count_is_used_as_given(tmp_path, monkeypatch, workers):
     layout = ml.build_mim_layout(tmp_path / 'src')

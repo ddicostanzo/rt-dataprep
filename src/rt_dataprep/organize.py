@@ -481,7 +481,7 @@ def _first_pass(src_root, workers):
     """
     The grouped first pass (D2-D5, D7, D8, D11): walk `src_root`, classify every file by its preamble and read PatientID, SOPInstanceUID
     and SeriesInstanceUID of each DICOM file with a tag-limited read, in batches of FIRST_PASS_BATCH files spread over the pool.
-    `workers`: 'auto' runs usable_cpus() processes (these are small reads: no memory probe), an int is used as given.
+    `workers`: 'auto' runs usable_cpus() processes, at most pool.MAX_WORKERS (these are small reads: no memory probe), an int is used as given.
     Returns a FirstPass. ValueError(REASON_FIRST_PASS_IO) when a folder cannot be listed or any file hits an I/O error (including a
     REASON_IO_ERROR row from _worker); OrganizeAborted(REASON_INTERNAL) after a pool.Failed or Stop (only the type name is logged).
     Nothing here puts a PatientID, folder name or path in a log line or an exception.
@@ -495,7 +495,7 @@ def _first_pass(src_root, workers):
         stop = REASON_FIRST_PASS_IO
     if stop is not None:  # raised here, after the except block: nothing of the original is chained
         raise ValueError(stop)
-    count = pool.usable_cpus() if workers == 'auto' else workers
+    count = min(pool.usable_cpus(), pool.MAX_WORKERS) if workers == 'auto' else workers  # the same cap as every other worker count
     tasks = [pool.Task(_worker, (_read_batch, _FIRST_PASS_LABEL, paths[i:i + FIRST_PASS_BATCH])) for i in range(0, len(paths), FIRST_PASS_BATCH)]
     by_id, pairs, blank, unreadable, zips = defaultdict(list), set(), 0, 0, 0
     failures = []  # reasons: REASON_IO_ERROR rows from _worker, else REASON_INTERNAL
