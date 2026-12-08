@@ -1,11 +1,18 @@
 """organize, grouped first pass (spec D2-D5, D7, D8, D11, D12): units by exact PatientID from a MIM-layout tree. Every tree is synthetic."""
+import csv
+import inspect
 import logging
 import os
+import re
+import shutil
 import zipfile
 from pathlib import Path
 
 import mim_layout as ml
+import numpy as np
+import pydicom
 import pytest
+import synthetic_dicom as sd
 from pydicom.uid import generate_uid
 
 from rt_dataprep import dicom_io, pool
@@ -442,3 +449,575 @@ def test_a_dangling_file_link_stops_the_first_pass(tmp_path):
     except (OSError, NotImplementedError):
         pytest.skip('symlinks cannot be created on this host')
     stops(layout.root)
+
+
+# ================================================================ organize(group_by_patient_id=True) (task 03)
+
+def grouped(src, out, **kwargs):
+    return org.organize(src, out, group_by_patient_id=True, **kwargs)
+
+
+def row_tuples(report):
+    return [(r.patient, r.plans, r.misc, r.unreadable, r.outcome, r.reason) for r in report.rows]
+
+
+def under(folder):
+    """Sorted file names (the SOPInstanceUID, for a MIM-layout file) of every file under folder."""
+    return sorted(p.name for p in Path(folder).rglob('*') if p.is_file())
+
+
+def out_listing(out):
+    """Every entry of the output root but the lock and the report copies: patient folders, hidden partials, staging."""
+    return sorted(p.name for p in Path(out).iterdir() if not p.name.startswith('organize_report') and p.name != org.LOCK_NAME)
+
+
+def report_cells(out):
+    with open(Path(out) / org.REPORT_NAME, newline='') as handle:
+        return list(csv.reader(handle))
+
+
+EMPTY_REPORT = [['patient', 'plan_count', 'misc_count', 'unreadable_count', 'outcome', 'reason']]
+
+
+def after_first_pass(monkeypatch, action):
+    """Run action(result) right after the first pass returns: the source changes between the two reads."""
+    real = org._first_pass
+
+    def first_pass_then(*args):
+        result = real(*args)
+        action(result)
+        return result
+    monkeypatch.setattr(org, '_first_pass', first_pass_then)
+
+
+def summary_lines(caplog):
+    return [m for m in (r.getMessage() for r in caplog.records) if 'patient folders' in m]
+
+
+def planning_study(folder, pid, tag, date='20240105'):
+    """CT + RTSTRUCT + RTPLAN + RTDOSE of one patient in one study; `tag` keeps file names apart inside one folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    ct = sd.write_ct_series(folder, np.zeros((3, 4, 4)), patient_id=pid, series_date=date, series_time='100000', prefix=f'ct{tag}')
+    study = dict(patient_id=pid, study_uid=ct['study_uid'])
+    struct = sd.write_rtstruct(folder / f'struct{tag}', ct, **study)
+    plan = sd.write_rtplan(folder / f'plan{tag}', struct, np.zeros((2, 3)), plan_date=date, plan_time='110000', **study)
+    sd.write_rtdose(folder / f'dose{tag}', np.ones((1, 2, 2)), plan_sop_uid=plan, **study)
+
+
+MONTH_ONE, MONTH_TWO = ml.MONTHS
+
+
+def build_mixed(root):
+    """A MIM-shaped tree with plans: study folders mix two patients, one patient spans two months, the other is imaging-only."""
+    planning_study(root / MONTH_ONE / 'study1', ml.PATIENT_A, 'a1')
+    sd.write_ct_series(root / MONTH_ONE / 'study1', np.zeros((3, 4, 4)), patient_id=ml.PATIENT_B, prefix='ctb1')
+    planning_study(root / MONTH_TWO / 'study2', ml.PATIENT_A, 'a2', date='20240301')
+    sd.write_ct_series(root / MONTH_TWO / 'study2', np.zeros((2, 4, 4)), patient_id=ml.PATIENT_B, prefix='ctb2')
+
+
+def presort(src, dest):
+    """The same files in one folder per PatientID, named by it (what plain organize accepts)."""
+    for path in sorted(p for p in Path(src).rglob('*') if p.is_file()):
+        pid = pydicom.dcmread(path, stop_before_pixels=True).PatientID
+        target = Path(dest) / pid / path.relative_to(src).as_posix().replace('/', '__')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+
+
+def placed(out):
+    """{(folder relative to out, SOPInstanceUID)} of every file the run published."""
+    return {(p.parent.relative_to(out).as_posix(), pydicom.dcmread(p, stop_before_pixels=True).SOPInstanceUID)
+            for p in Path(out).rglob('*') if p.is_file() and not p.name.startswith('organize_report') and p.name != org.LOCK_NAME}
+
+
+# ---------------------------------------------------------------- the flag, units end to end (criteria 1-3)
+
+def test_grouping_is_off_by_default():
+    parameter = inspect.signature(org.organize).parameters['group_by_patient_id']
+    assert parameter.default is False and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_a_grouped_run_organizes_every_patient_from_the_mixed_tree(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src', root_level=True)
+    report = grouped(layout.root, tmp_path / 'out')
+    a, b = layout.files[ml.PATIENT_A], layout.files[ml.PATIENT_B]
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, len(a), 0, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
+    assert under(tmp_path / 'out' / ml.PATIENT_A) == sorted(p.name for p in a)
+    assert under(tmp_path / 'out' / ml.PATIENT_B) == sorted(p.name for p in b)  # the file directly in SRC included
+    assert out_listing(tmp_path / 'out') == [ml.PATIENT_A, ml.PATIENT_B]
+
+
+def test_a_grouped_run_equals_plain_organize_on_the_presorted_tree(tmp_path):
+    build_mixed(tmp_path / 'src')
+    presort(tmp_path / 'src', tmp_path / 'sorted')
+    one = grouped(tmp_path / 'src', tmp_path / 'out_grouped')
+    plain = org.organize(tmp_path / 'sorted', tmp_path / 'out_plain')
+    assert set(row_tuples(one)) == set(row_tuples(plain)) and len(one.rows) == len(plain.rows) == 2
+    assert [r.plans for r in one.rows] == [2, 0]  # patient A has two plans, B only imaging
+    assert placed(tmp_path / 'out_grouped') == placed(tmp_path / 'out_plain') and placed(tmp_path / 'out_plain')
+
+
+def test_grouped_output_is_the_same_for_one_and_two_workers(tmp_path):
+    build_mixed(tmp_path / 'src')
+    one = grouped(tmp_path / 'src', tmp_path / 'out1')
+    two = grouped(tmp_path / 'src', tmp_path / 'out2', workers=2)
+    assert one.rows == two.rows
+    assert placed(tmp_path / 'out1') == placed(tmp_path / 'out2') and placed(tmp_path / 'out1')
+
+
+def test_a_grouped_rerun_skips_and_overwrite_replaces(tmp_path):
+    build_mixed(tmp_path / 'src')
+    grouped(tmp_path / 'src', tmp_path / 'out')
+    again = grouped(tmp_path / 'src', tmp_path / 'out')
+    assert [(r.outcome, r.reason) for r in again.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)] * 2
+    replaced = grouped(tmp_path / 'src', tmp_path / 'out', overwrite=True)
+    assert [r.outcome for r in replaced.rows] == [org.OUTCOME_ORGANIZED] * 2
+
+
+def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, zipped=True, root_level=True)
+
+    def state():
+        return {p.relative_to(layout.root).as_posix(): p.read_bytes() for p in sorted(layout.root.rglob('*')) if p.is_file()}
+    before = state()
+    grouped(layout.root, tmp_path / 'out', workers=2)
+    assert state() == before
+
+
+# ---------------------------------------------------------------- blank, unreadable, zip and root-level files end to end
+
+def test_blank_unreadable_zip_and_truncated_files_put_nothing_under_out_and_are_counted(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out')
+    out = tmp_path / 'out'
+    never = {p.name for p in [*layout.blank_files, *layout.unreadable_files, *layout.zips, *layout.hidden_files]}
+    assert never.isdisjoint(under(out))  # no blank-ID, unreadable, zipped or hidden file is copied
+    assert ml.PATIENT_ZIPPED not in out_listing(out) and ml.PATIENT_HIDDEN not in out_listing(out)
+    b = layout.files[ml.PATIENT_B]
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES),
+                                  (ml.PATIENT_B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
+    assert under(out / ml.PATIENT_B) == sorted(p.name for p in b)  # the root-level file is B's
+    lines = [r.getMessage() for r in caplog.records]
+    assert f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 3 unreadable, 1 zips skipped, workers 1' in lines
+    no_names_in_logs(caplog, layout)
+
+
+def test_the_summary_line_is_unchanged_and_the_first_pass_zips_are_in_the_zips_skipped_slot(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src', zipped=True)
+    caplog.set_level(logging.INFO)
+    grouped(layout.root, tmp_path / 'out')
+    a, b = len(layout.files[ml.PATIENT_A]), len(layout.files[ml.PATIENT_B])
+    assert summary_lines(caplog) == [f'organize: 2 patient folders, 2 organized, 0 plan folders, {a + b} misc files, 0 unreadable files, '
+                                     '0 zips, 0 zip members, 1 zips skipped; 0 replaced, 0 kept']
+
+
+def test_a_grouped_run_adds_exactly_one_line_to_a_plain_runs_lines(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, zipped=True)
+    caplog.set_level(logging.INFO)
+    grouped(layout.root, tmp_path / 'out')
+    lines = [r.getMessage() for r in caplog.records]
+    extra = [line for line in lines if line.startswith('organize: first pass:')]
+    assert extra == [f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 1 unreadable, 1 zips skipped, workers 1']
+    others = [line for line in lines if line not in extra]
+    assert [re.sub(r'\d', '#', line) for line in others] == [
+        'organize: # of # patients done', 'organize: # of # patients done',
+        'organize: # patient folders, # organized, # plan folders, # misc files, # unreadable files, # zips, # zip members, # zips skipped; # replaced, # kept',
+        'organize: #.# s total, #.# s reading (summed over patients), #.# s copying (summed over patients), # files, workers #']
+
+
+def test_plain_mode_logs_no_first_pass_line(tmp_path, caplog):
+    root = tmp_path / 'src'
+    planning_study(root / ml.PATIENT_A, ml.PATIENT_A, 'a')
+    caplog.set_level(logging.INFO)
+    org.organize(root, tmp_path / 'out')
+    assert not [r for r in caplog.records if 'first pass' in r.getMessage()]
+
+
+# ---------------------------------------------------------------- D8: the split-series guard
+
+def test_a_series_with_blank_id_slices_refuses_its_patient_and_names_the_row_from_the_id(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES)
+    assert row_tuples(report)[1][0] == ml.PATIENT_B and report.rows[1].outcome == org.OUTCOME_ORGANIZED  # the run goes on
+    assert not (tmp_path / 'out' / ml.PATIENT_A).exists()
+
+
+def test_a_blank_id_slice_already_present_with_an_id_takes_nothing_away(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    original = pydicom.dcmread(layout.files[ml.PATIENT_A][0], stop_before_pixels=True)
+    ml.write_instance(layout.root / 'copies', ml.PATIENT_A, original.SeriesInstanceUID, original.StudyInstanceUID, sop_uid=original.SOPInstanceUID,
+                      tags={'PatientID': None})  # the same slice again, without its PatientID
+    report = grouped(layout.root, tmp_path / 'out')
+    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 2
+    assert original.SOPInstanceUID in under(tmp_path / 'out' / ml.PATIENT_A)
+
+
+def test_blank_id_files_of_a_series_the_patient_does_not_hold_do_not_refuse_it(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    ml.write_instance(layout.root / 'elsewhere', ml.PATIENT_A, generate_uid(), generate_uid(), tags={'PatientID': ''})  # a series of its own
+    ml.write_instance(layout.root / 'elsewhere', ml.PATIENT_A, '', generate_uid(), tags={'PatientID': None, 'SeriesInstanceUID': None})  # no series at all
+    report = grouped(layout.root, tmp_path / 'out')
+    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 2
+
+
+# ---------------------------------------------------------------- D9: changed between the two reads
+
+CHANGES = {'blank': None, 'empty': '', 'whitespace': '   ', 'another id': ml.PATIENT_B}
+
+
+@pytest.mark.parametrize('new_id', CHANGES.values(), ids=CHANGES.keys())
+def test_a_file_changed_between_the_reads_refuses_its_patient_and_the_run_goes_on(tmp_path, monkeypatch, caplog, new_id):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    victim = layout.files[ml.PATIENT_A][1]
+    after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(victim, PatientID=new_id))
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
+                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    no_names_in_logs(caplog, layout)
+
+
+def test_the_changed_reason_is_a_fixed_text_apart_from_the_other_refusals():
+    texts = [org.REASON_SOURCE_CHANGED, org.REASON_FULL_READ_FAILED, org.REASON_IO_ERROR, org.REASON_SPLIT_SERIES, org.REASON_NO_SOP_UID]
+    assert len(set(texts)) == 5 and all(isinstance(t, str) and t and 'SYNTHETIC' not in t for t in texts)
+
+
+def test_two_ids_that_sanitize_alike_with_one_file_switched_between_them_refuse_with_the_changed_reason(tmp_path, monkeypatch):
+    spaced, underscored = 'SYNTHETIC_X Y', 'SYNTHETIC_X_Y'  # both sanitize to SYNTHETIC_X_Y
+    assert org.sanitize_path_component(spaced) == org.sanitize_path_component(underscored)
+    root, study = tmp_path / 'src', generate_uid()
+    spaced_files = [ml.write_instance(root / 'm' / 's', spaced, generate_uid(), study)[0] for _ in range(2)]
+    ml.write_instance(root / 'm' / 's', underscored, generate_uid(), study)
+    after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(spaced_files[0], PatientID=underscored))  # the sanitized names stay equal
+    report = grouped(root, tmp_path / 'out')
+    assert row_tuples(report) == [('SYNTHETIC_X_Y', 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
+                                  ('SYNTHETIC_X_Y', 0, 1, 0, org.OUTCOME_ORGANIZED, '')]
+
+
+def test_trailing_padding_is_stripped_by_pydicom_so_it_is_not_a_change(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    victim = layout.files[ml.PATIENT_A][0]
+    after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(victim, PatientID=ml.PATIENT_A + ' '))  # trailing padding: pydicom strips it, so it is the same id
+    report = grouped(layout.root, tmp_path / 'out')
+    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 2
+
+
+# ---------------------------------------------------------------- D10: unreadable only on the full read
+
+def late_failure_layout(tmp_path):
+    """The default layout plus one more file of patient A whose Rows value fails conversion: only the full read notices."""
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    path, _ = ml.write_instance(layout.root / 'late', ml.PATIENT_A, generate_uid(), generate_uid(), tags={'Rows': 4})
+    ml.corrupt_late_value(path)
+    return layout, path
+
+
+def test_the_late_failure_fixture_passes_the_tag_limited_read_and_fails_the_full_one(tmp_path):
+    _, path = late_failure_layout(tmp_path)
+    assert dicom_io.read_header_ids(path).patient_id == ml.PATIENT_A  # the first pass accepts it
+    with pytest.raises(OSError) as full:
+        dicom_io.read_header_grouped(path)
+    assert str(full.value) == dicom_io.REASON_UNREADABLE and not isinstance(full.value, dicom_io.HeaderIOError)
+
+
+def test_a_header_that_fails_only_on_the_full_read_refuses_its_patient_with_its_own_reason(tmp_path, caplog):
+    layout, path = late_failure_layout(tmp_path)
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED),
+                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert org.REASON_FULL_READ_FAILED != org.REASON_SOURCE_CHANGED
+    assert 'first pass: ' in '\n'.join(r.getMessage() for r in caplog.records) and ', 0 unreadable,' in '\n'.join(r.getMessage() for r in caplog.records)
+    assert out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    no_names_in_logs(caplog, layout)
+
+
+def test_a_file_that_no_longer_reads_as_dicom_refuses_with_the_full_read_reason(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    victim = layout.files[ml.PATIENT_A][0]
+    after_first_pass(monkeypatch, lambda _: victim.write_bytes(b'free text, no preamble'))
+    report = grouped(layout.root, tmp_path / 'out')
+    assert (report.rows[0].patient, report.rows[0].outcome, report.rows[0].reason) == (ml.PATIENT_A, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED)
+    assert report.rows[1].outcome == org.OUTCOME_ORGANIZED
+
+
+def test_a_file_cut_inside_its_header_between_the_reads_refuses_with_the_full_read_reason(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    victim = layout.files[ml.PATIENT_A][0]
+    after_first_pass(monkeypatch, lambda _: victim.write_bytes(victim.read_bytes()[:ml.CUT_INSIDE_FIRST_ELEMENT]))
+    report = grouped(layout.root, tmp_path / 'out')
+    assert report.rows[0].reason == org.REASON_FULL_READ_FAILED and report.rows[1].outcome == org.OUTCOME_ORGANIZED
+
+
+def test_a_changed_file_outranks_an_unreadable_one_and_both_refuse_the_patient(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    changed, broken = layout.files[ml.PATIENT_A][:2]
+
+    def change(_):
+        ml.rewrite_instance(changed, PatientID=None)
+        broken.write_bytes(b'free text, no preamble')
+    after_first_pass(monkeypatch, change)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert report.rows[0].outcome == org.OUTCOME_REFUSED and report.rows[0].reason == org.REASON_SOURCE_CHANGED
+
+
+# ---------------------------------------------------------------- I/O errors in task A and B
+
+class FailingPreamble:
+    """A file object whose preamble read raises: stands in for an I/O error after the open succeeded."""
+
+    def __init__(self, handle):
+        self.handle = handle
+
+    def read(self, *args):
+        raise PermissionError(13, LEAK)
+
+    def seek(self, *args):
+        return self.handle.seek(*args)
+
+    def close(self):
+        self.handle.close()
+
+
+def io_injections(victim):
+    real = open
+
+    def at_open(path, *args, **kwargs):
+        if Path(path) == victim:
+            raise PermissionError(13, LEAK)
+        return real(path, *args, **kwargs)
+
+    def at_preamble(path, *args, **kwargs):
+        handle = real(path, *args, **kwargs)
+        return FailingPreamble(handle) if Path(path) == victim else handle
+    return {'open': at_open, 'preamble read': at_preamble}
+
+
+@pytest.mark.parametrize('where', ['open', 'preamble read'])
+def test_an_oserror_at_open_or_preamble_read_in_task_a_is_that_patients_io_row_not_the_full_read_reason(tmp_path, monkeypatch, caplog, where):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    injected = io_injections(layout.files[ml.PATIENT_A][1])[where]
+    after_first_pass(monkeypatch, lambda _: monkeypatch.setattr(dicom_io, 'open', injected, raising=False))  # the first pass read it fine
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR),
+                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert org.REASON_IO_ERROR != org.REASON_FULL_READ_FAILED and out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    no_names_in_logs(caplog, layout)
+
+
+def test_an_oserror_copying_in_task_b_is_that_patients_io_row_named_from_the_id(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = org._copy_all
+
+    def copy_all(paths, folder, staging=None):
+        if ml.PATIENT_A in folder.parent.name:  # the partial folder of patient A (named .<name>.partial)
+            raise PermissionError(13, LEAK)
+        return real(paths, folder, staging)
+    monkeypatch.setattr(org, '_copy_all', copy_all)
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)
+    assert report.rows[1].outcome == org.OUTCOME_ORGANIZED and out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    no_names_in_logs(caplog, layout)
+
+
+def test_a_blank_sop_instance_uid_still_refuses_with_no_sop_uid(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    ml.write_instance(layout.root / 'nosop', ml.PATIENT_A, generate_uid(), generate_uid(), tags={'SOPInstanceUID': ''})
+    report = grouped(layout.root, tmp_path / 'out')
+    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID)
+    assert report.rows[1].outcome == org.OUTCOME_ORGANIZED
+
+
+# ---------------------------------------------------------------- task A reads only the unit's paths
+
+def test_task_a_reads_only_the_units_paths_with_no_walk_and_no_zip_staging(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src', zipped=True)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('task A walked or staged')
+    monkeypatch.setattr(org, '_walk', forbidden)
+    monkeypatch.setattr(org, '_stage_zips', forbidden)
+    monkeypatch.setattr(zipfile, 'ZipFile', forbidden)
+    unit = org.Unit(ml.PATIENT_A, ml.PATIENT_A, sorted(layout.files[ml.PATIENT_A]))
+    staging = tmp_path / 'staging'
+    staging.mkdir()
+    name, refusal, cases, misc, unreadable, walked, _, kept_staging, zips, members, skipped = org._read_unit(unit, ('Acuity',), None, staging, frozenset())
+    assert (name, refusal, cases, unreadable, walked, kept_staging, zips, members, skipped) == (ml.PATIENT_A, None, [], 0, len(unit.paths), None, 0, 0, 0)
+    assert sorted(misc) == unit.paths  # CT only: no plan, so every file is left over
+    assert list(staging.iterdir()) == []
+
+
+def test_task_a_names_its_refusals_from_the_unit_never_from_a_folder(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True)
+    unit = org.Unit(ml.PATIENT_A, 'SYNTHETIC_unit_name', sorted(layout.files[ml.PATIENT_A]))  # the files sit in folders of other names
+    blank = frozenset(layout.blank_pairs)
+    name, refusal, *_ = org._read_unit(unit, ('Acuity',), None, tmp_path, blank)
+    assert name == 'SYNTHETIC_unit_name' and refusal[0].patient == 'SYNTHETIC_unit_name' and refusal[0].reason == org.REASON_SPLIT_SERIES
+
+
+def test_failure_rows_and_the_worker_take_a_unit(tmp_path):
+    unit = org.Unit('SYNTHETIC_a b', 'SYNTHETIC_a_b', [tmp_path / 'missing'])
+    assert org._failure_row(unit, org.REASON_IO_ERROR) == org.PatientRow('SYNTHETIC_a_b', 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)
+
+    def raises(unit, *args):
+        raise OSError(13, LEAK)
+    assert org._worker(raises, unit) == (None, org.PatientRow('SYNTHETIC_a_b', 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR))
+
+    def bug(unit, *args):
+        raise KeyError(LEAK)
+    stop = org._worker(bug, unit)
+    assert isinstance(stop, pool.Stop) and stop.value == (None, org.PatientRow('SYNTHETIC_a_b', 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_INTERNAL))
+
+
+def test_a_folder_still_names_a_plain_failure_row_from_its_sanitized_name(tmp_path):
+    assert org._failure_row(tmp_path / 'SYNTHETIC a', org.REASON_IO_ERROR).patient == 'SYNTHETIC_a'
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_the_per_patient_seams_take_a_unit(tmp_path, workers, caplog):
+    import pool_workers
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    caplog.set_level(logging.DEBUG)
+    report = grouped(layout.root, tmp_path / 'out', workers=workers, _read_fn=pool_workers.organize_read_unit_b_fails, _copy_fn=pool_workers.organize_copy)
+    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
+    assert 'SYNTHETIC_unreadable' not in '\n'.join(r.getMessage() for r in caplog.records)
+    no_names_in_logs(caplog, layout)
+
+
+# ---------------------------------------------------------------- name claims
+
+def test_two_ids_differing_only_by_case_produce_one_folder_and_one_name_claimed_row(tmp_path):
+    root, study = tmp_path / 'src', generate_uid()
+    for pid in ('SYNTHETIC_Case', 'SYNTHETIC_case'):
+        ml.write_instance(root / 'm' / pid, pid, generate_uid(), study)
+    report = grouped(root, tmp_path / 'out')
+    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [('SYNTHETIC_Case', org.OUTCOME_ORGANIZED, ''),
+                                                                      ('SYNTHETIC_case', org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
+    assert len(out_listing(tmp_path / 'out')) == 1
+
+
+def test_two_ids_differing_only_by_whitespace_collide_on_the_name_claim(tmp_path):
+    padded, plain = ' SYNTHETIC_pad', 'SYNTHETIC_pad'
+    root, study = tmp_path / 'src', generate_uid()
+    for pid in (padded, plain):
+        ml.write_instance(root / 'm' / generate_uid(), pid, generate_uid(), study)
+    first = org._first_pass(root, 1)
+    assert [u.patient_id for u in first.units] == [padded, plain] and {u.name for u in first.units} == {'SYNTHETIC_pad'}  # two units, one sanitized name
+    report = grouped(root, tmp_path / 'out')
+    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [('SYNTHETIC_pad', org.OUTCOME_ORGANIZED, ''),
+                                                                      ('SYNTHETIC_pad', org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
+    assert out_listing(tmp_path / 'out') == ['SYNTHETIC_pad']
+    assert len(under(tmp_path / 'out' / 'SYNTHETIC_pad')) == 1  # never a merged folder
+
+
+# ---------------------------------------------------------------- root checks come before the first pass (criterion 13)
+
+def forbid_first_pass(monkeypatch):
+    def first_pass(*args):
+        raise AssertionError('the first pass ran before the root check')
+    monkeypatch.setattr(org, '_first_pass', first_pass)
+
+
+def test_an_output_inside_the_source_is_refused_before_the_first_pass(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    forbid_first_pass(monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        grouped(layout.root, layout.root / 'out')
+    assert str(refused.value) == org.REASON_OUTSIDE_SRC and not (layout.root / 'out').exists()
+
+
+def test_a_source_inside_the_output_is_refused_under_overwrite_before_the_first_pass(tmp_path, monkeypatch):
+    out = tmp_path / 'out'
+    layout = ml.build_mim_layout(out / 'src')
+    forbid_first_pass(monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        grouped(layout.root, out, overwrite=True)
+    assert str(refused.value) == dicom_io.REASON_INPUT_INSIDE_OUTPUT
+    assert out_listing(out) == ['src']
+
+
+# ---------------------------------------------------------------- the D7 stop through organize()
+
+def stop_through_organize(monkeypatch, layout, out, reason, caplog, workers=1):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ValueError) as stop:
+        grouped(layout.root, out, workers=workers)
+    assert str(stop.value) == reason and stop.value.__cause__ is None and stop.value.__context__ is None
+    assert report_cells(out) == EMPTY_REPORT  # the empty report is written
+    assert out_listing(out) == []  # no patient folder, no staging, no partial
+    no_names_in_logs(caplog, layout)
+    monkeypatch.undo()
+    assert [r.outcome for r in grouped(layout.root, out).rows] == [org.OUTCOME_ORGANIZED] * 2  # the lock was released
+
+
+def unlistable(monkeypatch, layout):
+    real, locked = os.scandir, ml.MONTHS[1]
+
+    def scandir(path='.'):
+        if Path(path).name == locked:
+            raise PermissionError(13, LEAK)
+        return real(path)
+    monkeypatch.setattr(os, 'scandir', scandir)
+
+
+def test_an_unlistable_folder_stops_the_run_with_an_empty_report_and_nothing_published(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    unlistable(monkeypatch, layout)
+    stop_through_organize(monkeypatch, layout, tmp_path / 'out', org.REASON_FIRST_PASS_IO, caplog)
+
+
+def test_an_injected_oserror_in_the_first_pass_stops_the_run(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = org._has_preamble
+
+    def has_preamble(path):
+        if path == layout.files[ml.PATIENT_B][1]:
+            raise PermissionError(13, LEAK)
+        return real(path)
+    monkeypatch.setattr(org, '_has_preamble', has_preamble)
+    stop_through_organize(monkeypatch, layout, tmp_path / 'out', org.REASON_FIRST_PASS_IO, caplog)
+
+
+def test_a_folder_link_stops_the_run_with_the_link_reason(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = os.path.islink
+    monkeypatch.setattr(os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real(p))
+    stop_through_organize(monkeypatch, layout, tmp_path / 'out', org.REASON_FIRST_PASS_LINK, caplog)
+
+
+def test_an_internal_error_in_the_first_pass_aborts_with_the_report_written_and_the_lock_released(tmp_path, monkeypatch, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    monkeypatch.setattr(org, '_read_batch', lambda label, paths: (_ for _ in ()).throw(KeyError(LEAK)))
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(org.OrganizeAborted) as aborted:
+        grouped(layout.root, tmp_path / 'out')
+    assert str(aborted.value) == org.REASON_INTERNAL
+    assert report_cells(tmp_path / 'out') == EMPTY_REPORT and out_listing(tmp_path / 'out') == []
+    no_names_in_logs(caplog, layout)
+    monkeypatch.undo()
+    assert [r.outcome for r in grouped(layout.root, tmp_path / 'out').rows] == [org.OUTCOME_ORGANIZED] * 2
+
+
+def test_an_empty_source_writes_an_empty_report_and_no_summary_stop(tmp_path, caplog):
+    (tmp_path / 'src').mkdir()
+    caplog.set_level(logging.INFO)
+    assert grouped(tmp_path / 'src', tmp_path / 'out').rows == []
+    assert report_cells(tmp_path / 'out') == EMPTY_REPORT
+    assert summary_lines(caplog) == ['organize: 0 patient folders, 0 organized, 0 plan folders, 0 misc files, 0 unreadable files, 0 zips, 0 zip members, '
+                                     '0 zips skipped; 0 replaced, 0 kept']
+
+
+# ---------------------------------------------------------------- the whole run leaks nothing
+
+def test_a_grouped_run_over_every_kind_of_file_logs_no_name(tmp_path, caplog):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    late, _ = ml.write_instance(layout.root / 'late-value', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
+    ml.corrupt_late_value(late)
+    caplog.set_level(logging.DEBUG)
+    grouped(layout.root, tmp_path / 'out', workers=2)
+    no_names_in_logs(caplog, layout)

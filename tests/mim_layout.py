@@ -121,3 +121,22 @@ def build_mim_layout(root, *, blank_id=False, unreadable=False, truncated=False,
         (root / 'readme.txt').write_text('free text, no preamble')
         layout.walked += 2
     return layout
+
+
+def rewrite_instance(path, **tags):
+    """Rewrite the file at `path` (named by its SOPInstanceUID) as the same instance (same SOP, series, study, PatientID) with `tags` changed; None deletes a tag."""
+    ds = pydicom.dcmread(path, stop_before_pixels=True)
+    pid = tags.pop('PatientID') if 'PatientID' in tags else ds.PatientID
+    write_instance(Path(path).parent, pid, ds.SeriesInstanceUID, ds.StudyInstanceUID, sop_uid=ds.SOPInstanceUID, tags=tags)
+    return Path(path)
+
+
+def corrupt_late_value(path):
+    """
+    Re-type Rows (0028,0010) from US to UL in place (same length): pydicom still reads the file, the tag-limited first-pass read never converts
+    that value, but the full read's convert-every-value step raises. The file must have been written with a Rows tag.
+    """
+    path = Path(path)
+    data, old = path.read_bytes(), b'\x28\x00\x10\x00US\x02\x00'
+    assert data.count(old) == 1
+    path.write_bytes(data.replace(old, old.replace(b'US', b'UL')))

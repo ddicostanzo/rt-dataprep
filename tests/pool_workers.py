@@ -72,9 +72,15 @@ def log_info(value):
     return value
 
 
+def _name(folder):
+    """The patient's name: a folder's name, or a grouped run's unit (organize.Unit) name, its sanitized PatientID."""
+    return getattr(folder, 'name', None) or Path(folder).name
+
+
 def _raise_for(folder):
-    if Path(folder).name == RAISE_NAME:
-        Path(folder, 'raised').write_text('')  # what _after_the_raiser waits for
+    if _name(folder) == RAISE_NAME:
+        if isinstance(folder, (str, os.PathLike)):  # a unit has no folder to leave the marker in
+            Path(folder, 'raised').write_text('')  # what _after_the_raiser waits for
         raise RuntimeError(SECRET)
 
 
@@ -123,7 +129,7 @@ def preprocess_record(folder, *args, **kwargs):
 def organize_read(folder, *args, **kwargs):
     _raise_for(folder)
     # name, refusal, per-plan paths, misc paths, unreadable, walked, reading seconds, staging, zips, zip members, zips skipped
-    return Path(folder).name, None, [], [], 0, 0, 0.0, None, 0, 0, 0
+    return _name(folder), None, [], [], 0, 0, 0.0, None, 0, 0, 0
 
 
 def organize_read_escaping(folder, *args, **kwargs):
@@ -145,6 +151,16 @@ def organize_read_b_fails(folder, *args, **kwargs):
     if Path(folder).name == 'b':
         raise OSError('SYNTHETIC_unreadable')
     return organize_read(folder)
+
+
+FAIL_UNIT = 'SYNTHETIC_MIM_B'  # the grouped run's unit (sanitized PatientID) that organize_read_unit_b_fails fails on
+
+
+def organize_read_unit_b_fails(unit, *args, **kwargs):
+    """Grouped task A seam: the unit named FAIL_UNIT raises OSError (a failure row named from the unit, the run goes on); any other reads normally."""
+    if unit.name == FAIL_UNIT:
+        raise OSError('SYNTHETIC_unreadable')
+    return organize_read(unit)
 
 
 def organize_copy(folder, *args, **kwargs):

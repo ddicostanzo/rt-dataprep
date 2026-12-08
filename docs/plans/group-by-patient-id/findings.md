@@ -161,3 +161,41 @@ Wave review over task-02 (Opus, fresh context). Fixed by the orchestrator in `fi
 - Deferred NOTEs (to the review round / `hardening`): `_convert_every_value` sits inside the catch-all; no test for an OSError from `seek(0)`; PatientID keys holding a backslash or
   read as UN; the characterization test pins only one rerun line; a DICOM file without a preamble adds only to `walked`.
 - **task-03 requirement:** add a test that two PatientIDs differing only by whitespace collide on the name claim (one organized, one `REASON_NAME_CLAIMED`).
+
+
+## task-03
+
+Files changed: `src/rt_dataprep/organize.py`, `tests/test_organize_group.py`, `tests/pool_workers.py`, `tests/mim_layout.py`, and this file (the declared set; nothing else).
+
+API (task-04 CLI):
+- `organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False, group_by_patient_id=False, _read_fn=None, _copy_fn=None) -> OrganizeReport`.
+  The default keeps plain organize byte-identical (the characterization test in `tests/test_dicom_io.py` is untouched and green).
+- ValueErrors the CLI must allow-list as fixed messages (add to the fixed-message list in `__main__.py`): `REASON_FIRST_PASS_IO`, `REASON_FIRST_PASS_LINK`
+  (both raised from the grouped first pass, after the empty report is written and the lock and staging are released; `__cause__`/`__context__` are None).
+  `REASON_OUTSIDE_SRC` and `dicom_io.REASON_INPUT_INSIDE_OUTPUT` (the two root checks) were already ValueErrors and still come first, before any mkdir. `OrganizeAborted(REASON_INTERNAL)` is unchanged.
+  No other new ValueError: the two new reasons below are report-row reasons, never raised.
+- New report reasons (module-level constants, fixed text, no value in them):
+  - `REASON_SOURCE_CHANGED = 'source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient'` (D9)
+  - `REASON_FULL_READ_FAILED = 'a header is unreadable on the full read; nothing kept for this patient'` (D10)
+- Grouped task A is `_read_unit(unit, exclude_models, skip_root, _staging_parent, blank_series)`, same 11-field result as `_read_patient` (staging None, zips/members/skipped 0).
+  In grouped mode `pool.Task(_worker, (read_fn, unit, exclude_models, skip_root, staging_parent, blank_series))`, so a `_read_fn` seam gets the Unit first and `blank_series` last.
+  `_copy_fn`/task B, `_worker`, `_failure_row` and `handle` take the Unit where they took a folder (`handle` indexes `folders[i]`, which is the list of Units). `_failure_row(unit, reason)` names the row `unit.name`.
+- The shared tail of the old `_read_folder` moved into `_plan_patient(name, headers, blank_pairs, left_over, ...)`, used by both modes (`_pair(ds)` is the module-level SOP/series pair). Behaviour of plain mode is unchanged.
+
+Decisions:
+- D9 compares `str(ds.get('PatientID', ''))` of the full read with `unit.patient_id` exactly. D9 outranks D10 when one unit has both; an I/O error (HeaderIOError) in any file propagates at once and wins over both (the patient's REASON_IO_ERROR row).
+  Every file of the unit is read even after a D9/D10 hit (reads are cheap next to the copy, and an I/O error later in the list must still win deterministically).
+- Refusal rows from `_read_unit` carry `reads_kept=True` (as plain refusals after the id is known), so under `--overwrite` an existing patient folder is reported 'kept'.
+- Row `unreadable_count` is 0 for every grouped row: unreadable and blank files are in no unit (counted only in the first-pass line).
+- "Grouped mode adds one line": it is the first-pass INFO line task-02 already logs (`organize: first pass: N files, P patients, B blank ID, U unreadable, Z zips skipped, workers W`), which carries the blank-ID, unreadable and zip counts.
+  A grouped run's log is a plain run's lines plus exactly that one line (pinned by a test); no second line was added. The existing summary line is unchanged; first-pass zips are added to its zips-skipped slot.
+  There is no first-pass "I/O count": an I/O error stops the run, so it would always be 0.
+- The first pass runs inside the same try/finally as the per-patient phase, after the root checks, the lock and the staging: a stop or abort in it still writes the (empty) report and removes the staging.
+- `files` in the timing line is the sum of the units' path counts (blank, unreadable and zip files are not in it).
+
+Gotchas:
+- pydicom strips trailing padding of a PatientID but keeps leading whitespace, so the whitespace-collision test uses a leading space (two units, one sanitized name, one organized, one REASON_NAME_CLAIMED).
+- Tests that inject into the first pass or task A patch module attributes, so they run with `workers=1` (inline); a spawned worker re-imports the modules and would not see the patch. The D7 stop tests call `monkeypatch.undo()` and rerun to prove the lock was released (Windows has no lock, so that rerun is what is checkable there).
+- `after_first_pass` in the tests wraps `org._first_pass` to change a source file between the two reads. The D10 fixture is `mim_layout.corrupt_late_value` (Rows re-typed US to UL, written with a Rows tag); its precondition (tag-limited read passes, full read raises) is asserted in a test.
+- `pool_workers._name(folder)` gives a Path's or a Unit's name; `organize_read_unit_b_fails` fails the unit named `FAIL_UNIT`. A Unit has no folder, so the RAISE_NAME raisers write no marker for it.
+- Deferred: the real CLI flag, help text and README (task-04/05); an equivalence test for the full spec criterion 3 beyond the one in `test_organize_group.py` (two patients, plans in two months) was not extended.
