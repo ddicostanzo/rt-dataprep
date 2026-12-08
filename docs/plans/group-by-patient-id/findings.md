@@ -277,3 +277,14 @@ Decisions and gotchas:
 - A refusal before the claim does not claim the name, so the NAME_CLAIMED pair in the PHI test uses two IDs that are both organizable (a refused patient never claims).
 - The report file name carries a time: compare report rows, not file names. Injection tests patch module attributes, so they run with workers 1.
 - `workers='auto'` runs the probe patient inline, then the pool; each 'auto' or 2-worker grouped run costs seconds on Windows (spawn), so the file takes about 3 minutes.
+
+## review-group-4
+
+Wave review over task-05 and task-06 (Opus, fresh context): no BLOCKING. README REASON texts match organize.py; the `unreadable` column is 0 on every grouped row (confirmed in code);
+the README's overwrite wording matches `publish(..., success=bool(cases))`. task-05 tests are not vacuous.
+
+- WARNING (fixed by the orchestrator in the README): the end-of-run summary sums the report's `unreadable` column, so in grouped mode it logs 0 unreadable files even when the
+  first-pass line counted some. The README now points to the first-pass line as the only blank-ID/unreadable count. (A code change to the summary line is deferred: plan task-03
+  pins "the existing summary line is unchanged".)
+- Deferred NOTEs: log records from spawned workers never reach caplog, so the workers=2/'auto' PHI checks see only main-process records (serial runs cover the worker code);
+  `test_grouped_output_is_the_same_for_one_and_two_workers` and `test_a_grouped_rerun_skips_and_overwrite_replaces` are now redundant with the parametrized tests.

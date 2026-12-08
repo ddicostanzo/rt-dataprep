@@ -193,7 +193,8 @@ A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for
 
 A file system error while reading or copying one patient's files is that patient's `file system error while reading or copying;
 nothing kept for this patient` row, as in plain mode. In grouped mode the `unreadable` column is 0 on every row: blank and
-unreadable files belong to no patient and appear only in the first-pass log line. Grouping by header changes which files form
+unreadable files belong to no patient and appear only in the first-pass log line. The end-of-run summary sums the report
+column, so it also says 0 unreadable files; read the blank-ID and unreadable counts from the first-pass line. Grouping by header changes which files form
 a patient, not what is stored: folder names, copied headers and the report still carry the PatientID, so the warning
 above stands, and path sanitization is not de-identification.
 
