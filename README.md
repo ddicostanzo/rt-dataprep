@@ -83,7 +83,7 @@ count before accepting the cohort. Successful process completion can include ref
 
 | Command | Inputs and output | Main options |
 | --- | --- | --- |
-| `organize SRC OUT` | Copy a patient export tree into plan folders and `misc_files/`. | `--workers auto` or `1..64` (default `auto`); `--overwrite` |
+| `organize SRC OUT` | Copy a patient export tree into plan folders and `misc_files/`. | `--workers auto` or `1..64` (default `auto`); `--overwrite`; `--group-by-patient-id` for a MIM-style export where patients are mixed in study folders (see "Input and output") |
 | `convert ORG OUT` | Convert an organized tree into plan and study outputs. | `--workers auto` or `1..64` (default `auto`); `--overwrite` |
 | `preprocess CONVERTED OUT` | Write a separate preprocessed tree. | `--workers auto` or `1..64` (default `auto`); at least one step flag (`--initial-resample`, `--hu-window LO HI`, `--rescale`, `--ahe`, `--resample`, `--reshape`); also `--new-spacing`, `--final-spacing`, `--new-shape`, `--reshape-center {image,isocenter,dwells,roi,dose}`, `--reshape-roi NAME [NAME ...]`, `--allow-crop`, `--dose-retained-gy`, `--dose-retained-fraction`, `--min-mask-retention`, `--ahe-kernel-mm`, `--ahe-bins`, `--ahe-clip-limit`, `--legacy-linear-masks`, `--series-fov-mask`, `--overwrite` |
 | `manifest ROOT` | Write `ROOT/manifest.jsonl` and a dated copy. | Works on converted or preprocessed trees. |
@@ -143,6 +143,59 @@ same root stops with `another organize run holds the output root lock`. Windows 
 refuses it a warning is logged and the run continues unlocked. A killed run's leftover `.unzip-*` folder is removed by the
 next locked run. An unlocked run (Windows, or no file locking) never sweeps them: they hold patient files, so delete any
 `.unzip-*` folder in the output root not ending in `.old` or `.partial` (those are a patient's) by hand once no run is active.
+
+**Grouped organize (`--group-by-patient-id`).** Plain `organize` treats each folder directly under SRC as one patient. A MIM
+folder export is not laid out that way: SRC holds `<YYYY-MM>__Studies` month folders, each month holds one folder per study,
+and each study folder holds one file per instance, named by its SOPInstanceUID. Patients are mixed across the study folders.
+
+```text
+export/
+  2026-01__Studies/
+    SYNTHETIC_STUDY_A/       # SYNTHETIC_P001 and SYNTHETIC_P002 instances together
+    SYNTHETIC_STUDY_B/
+  2026-02__Studies/
+    SYNTHETIC_STUDY_C/       # more SYNTHETIC_P001 instances
+```
+
+With the flag, `organize` reads the header of every DICOM file under SRC (any folder depth, files directly in SRC included)
+in a first pass and groups the files by the **PatientID header**, not by folder. A group is organized as one patient, named by
+the sanitized PatientID exactly as above, into `<patient>/plan_<n>/` plus `misc_files/`. The key is the exact header text, so
+IDs that differ in case or inner spacing are separate patients, and two that sanitize to the same output name are handled as
+in plain mode (the later one is refused with `another folder of this run already maps to this output name (case-insensitive)`).
+Without the flag nothing changes: a patient folder holding more than one PatientID is still refused. Source files are never
+changed.
+
+Counted but not copied (one `organize: first pass:` log line carries the counts, and the files stay in SRC):
+
+- a file with a blank PatientID (missing, empty or only whitespace);
+- a file whose header does not parse (a bad header is counted as unreadable and the run goes on);
+- zip archives, which grouped mode does not open; they are added to the skipped-zip count.
+
+The run **stops**, copies nothing, writes an empty `organize_report.csv` and exits 1 (the Python API raises `ValueError` with
+the same text) in these cases:
+
+| Cause | Fixed text |
+| --- | --- |
+| A folder cannot be listed, or a file cannot be opened or read at the operating-system level (permission, vanished, disk error while opening or reading the preamble) | `a folder or file of the source tree could not be listed or read; nothing was copied` |
+| A folder link (symlink or junction) is found. A link inside a hidden folder is skipped, because hidden folders are not searched; any other folder link stops the run | `the source tree holds a folder link, which grouped organize does not follow; nothing was copied` |
+
+The split matters: a header that fails to parse is only counted as unreadable, while a file that cannot be opened or read at
+the OS level stops the whole run. One accepted edge: a disk error raised inside the DICOM read itself, after the file has
+opened, cannot be told from a bad header, so that file counts as unreadable and is not copied.
+
+A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for that patient) and the run goes on when:
+
+| Cause | Fixed reason |
+| --- | --- |
+| A series holds files with and without a PatientID (blank-ID files of the same series that are not already among the patient's files) | `a series holds files with and without a PatientID` |
+| A file changed between the first pass and the full read: it is now blank or holds another PatientID | `source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient` |
+| A header read in the first pass but unreadable on the full read (for example a damaged value late in the header) | `a header is unreadable on the full read; nothing kept for this patient` |
+
+A file system error while reading or copying one patient's files is that patient's `file system error while reading or copying;
+nothing kept for this patient` row, as in plain mode. In grouped mode the `unreadable` column is 0 on every row: blank and
+unreadable files belong to no patient and appear only in the first-pass log line. Grouping by header changes which files form
+a patient, not what is stored: folder names, copied headers and the report still carry the PatientID, so the warning
+above stands, and path sanitization is not de-identification.
 
 Representative converted output (optional files shown where applicable):
 
@@ -648,7 +701,7 @@ calls under an `if __name__ == '__main__':` guard, as above; without it every wo
 
 | Function | Returns | Report written |
 | --- | --- | --- |
-| `organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False)` | `OrganizeReport(rows)` of `PatientRow` | `organize_report.csv` |
+| `organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False, group_by_patient_id=False)` | `OrganizeReport(rows)` of `PatientRow` | `organize_report.csv` |
 | `convert(org_root, out_root, *, exclude_models=('Acuity',), workers=1, overwrite=False)` | `ConvertReport(rows)` of `ConvertRow` | `convert_report.csv` |
 | `preprocess(converted_root, out_root, steps=PreprocessSteps(), *, workers=1, overwrite=False)` | `PreprocessReport(rows)` of `PreprocessRow` | `preprocess_report.csv` |
 | `manifest(root)` | `(written, refused)` case counts | `manifest.jsonl` |

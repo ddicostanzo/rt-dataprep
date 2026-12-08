@@ -245,3 +245,16 @@ Deferred NOTEs (to the review round / `hardening`):
 - `GROUP_HELP` says an unreadable header is counted and a file that cannot be read stops the run; the split is parse failure (counted) vs OSError opening/reading (stop). Clearer wording: "a file that cannot be opened". task-06's README must state this split plainly.
 - `GROUP_HELP` does not say a folder link inside a hidden folder is skipped; task-06's README should.
 - `test_a_plain_run_on_a_mixed_layout_is_not_grouped` asserts only that 'first pass' is absent; no return code or report-row check.
+
+## task-06
+
+Files changed: `README.md` and this file (the declared set).
+
+Documented: Commands table gains `--group-by-patient-id`; Input and output gets a "Grouped organize" block (MIM layout with a synthetic tree, PatientID header as the exact key, counted-not-copied
+cases, zips skipped, the two stop reasons with exact text and the hidden-folder link rule, the parse-failure versus OS-level-read split from review-group-3, the D12 disk-error edge, the three patient
+refusal reasons with exact text, unreadable column 0 in grouped rows, the unchanged "path sanitization is not de-identification" warning). The Python API table signature gained `group_by_patient_id=False`.
+
+Checks: no test reads README.md (tests/test_examples.py runs the example scripts only); it passes (3), ruff clean.
+
+Doc/code mismatch: none found. The README quotes `REASON_FIRST_PASS_IO`, `REASON_FIRST_PASS_LINK`, `REASON_SPLIT_SERIES`, `REASON_SOURCE_CHANGED`, `REASON_FULL_READ_FAILED`, `REASON_IO_ERROR` and
+`REASON_NAME_CLAIMED` verbatim from organize.py. Not covered: the `--help` text (`GROUP_HELP`) still says "a file or folder that cannot be read" without the "cannot be opened" wording or the hidden-link note (deferred NOTE of review-group-3).
