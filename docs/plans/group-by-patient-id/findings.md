@@ -308,3 +308,8 @@ and README; first-pass zips in the summary slot). WARNING: an unreadable slice j
 - Fixed in passing: CLI grouped-run test sorted its `iterdir` listing (code-review finding 5); `GROUP_HELP` wording (review-group-3 NOTE).
 - Deferred, filed as `hardening`: #392 Windows 61-worker limit (pre-existing), #393 first-pass SystemExit, #394 grouped-mode counts in logs, #395 one-way D9 for
   blank-ID files, #396 blank-series pickling, #397 test and robustness notes.
+
+## review-loop-pass-1-verify
+
+Opus, fix-only: PASS for the unreadable stop (A1), the MAX_WORKERS cap (A3), the tests (mutation check: 7 tests fail with the fixes undone), README and GROUP_HELP.
+Stale spec wording in D11, D12 and criteria 6 and 10b fixed in place. Run CLEAN.
