@@ -199,3 +199,15 @@ Gotchas:
 - `after_first_pass` in the tests wraps `org._first_pass` to change a source file between the two reads. The D10 fixture is `mim_layout.corrupt_late_value` (Rows re-typed US to UL, written with a Rows tag); its precondition (tag-limited read passes, full read raises) is asserted in a test.
 - `pool_workers._name(folder)` gives a Path's or a Unit's name; `organize_read_unit_b_fails` fails the unit named `FAIL_UNIT`. A Unit has no folder, so the RAISE_NAME raisers write no marker for it.
 - Deferred: the real CLI flag, help text and README (task-04/05); an equivalence test for the full spec criterion 3 beyond the one in `test_organize_group.py` (two patients, plans in two months) was not extended.
+
+## review-group-2
+
+Wave review over task-03 (Opus, fresh context): no BLOCKING, no WARNING. Criteria verified, including first-pass zips added to the zips-skipped slot (`zip_counts[2] += first.zips`),
+plain mode unchanged through the `_plan_patient` refactor, D9 on the exact ID (pydicom adds SpecificCharacterSet to specific_tags, so both reads decode alike).
+
+Deferred NOTEs (to the review round / `hardening`):
+- `first.blank_series` is pickled once per unit task; a pool initializer could share it once (performance on large blank-ID sets).
+- The timing line's "%d files" counts only files inside units, while the first-pass line counts every walked file; may confuse log readers.
+- D9/D10 refusal rows show `unreadable_count` 0; document or count the file behind the reason.
+- On Windows `lock` is None, so the D7 "lock released" check only proves staging and report behaviour there.
+- Reviewer raised owner review for patient-matching code: rt-dataprep has no owner-review rule (that rule is MimVnaRetrieval's AGENTS.md); the user chose auto-merge for this feature (spec D6).
