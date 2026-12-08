@@ -211,3 +211,28 @@ Deferred NOTEs (to the review round / `hardening`):
 - D9/D10 refusal rows show `unreadable_count` 0; document or count the file behind the reason.
 - On Windows `lock` is None, so the D7 "lock released" check only proves staging and report behaviour there.
 - Reviewer raised owner review for patient-matching code: rt-dataprep has no owner-review rule (that rule is MimVnaRetrieval's AGENTS.md); the user chose auto-merge for this feature (spec D6).
+
+
+## task-04
+
+Files changed: `src/rt_dataprep/__main__.py`, `tests/test_cli.py` (the declared two), and this file. `organize.py` is untouched.
+
+CLI:
+- `rt-dataprep organize SRC OUT --group-by-patient-id` (a `store_true` flag on the organize subparser only; the other commands reject it as an unrecognized argument).
+  The flag reaches `organize()` as `group_by_patient_id=True`. Without the flag the call is exactly the old one (`organize(src, out, workers=, overwrite=)`, no
+  `group_by_patient_id` keyword at all), so the existing `calls`-fixture assertion on the plain call is unchanged and still green.
+- `SRC_HELP` (the organize `src` argument): `export root, one folder per patient; with --group-by-patient-id, a MIM-style export with patients mixed in study folders (any folder depth, files directly in the root included)`.
+- `GROUP_HELP` (the flag): `group every DICOM file under the export root by its exact PatientID header, not by folder, so an export that mixes patients in month and study folders can be organized; a file with a blank PatientID, an unreadable header or a zip archive is counted, not copied; a file or folder that cannot be read, or a folder link, stops the run and nothing is copied`.
+- Fixed-message ValueError allow-list gained `REASON_FIRST_PASS_IO` and `REASON_FIRST_PASS_LINK` (imported from `rt_dataprep.organize`). Nothing else was needed: `REASON_OUTSIDE_SRC` and
+  `REASON_INPUT_INSIDE_OUTPUT` were already listed; `REASON_SOURCE_CHANGED` and `REASON_FULL_READ_FAILED` are report-row reasons and never raised; `OrganizeAborted` has its own handler.
+
+Decisions:
+- The kwarg is passed only when the flag is set (a `grouping` dict splatted into the call), rather than always passing `group_by_patient_id=False`, to keep plain organize's call identical and
+  the existing test untouched.
+- The stop tests run `cli.main` in-process with `--workers 1` (inline, so a monkeypatch applies) and check stderr is exactly the fixed line, no `unexpected error`, no PatientID/folder/file name, no tmp path,
+  and no patient folder published. One extra subprocess test makes a real folder link (a junction via `test_organize_group.make_folder_link`) and checks the printed link text and exit 1.
+- A control test pins that an unlisted ValueError in a grouped run is still the 'unexpected error' text (the allow-list is not a blanket).
+
+Gotchas:
+- `blank_id=True` in `build_mim_layout` makes patient A's series split (D8), so A is refused in a run; the happy-path CLI test leaves it out.
+- argparse wraps help at hyphens, so help tests set COLUMNS=300 before `--help`.

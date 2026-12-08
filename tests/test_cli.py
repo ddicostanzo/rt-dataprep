@@ -945,3 +945,158 @@ def test_the_cli_does_not_import_dicomrttool_until_masks_are_built():
     """DicomRTTool (pandas, scipy) costs ~0.4 s; --help, manifest and split never use it (#349)."""
     code = 'import sys; from rt_dataprep import __main__; print("DicomRTTool" in sys.modules)'
     assert subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout == 'False\n'
+
+
+# ---------------------------------------------------------------- organize --group-by-patient-id (task-04)
+
+GROUP_FLAG = '--group-by-patient-id'
+
+
+def grouped_cli(src, out, *extra):
+    return subprocess.run([sys.executable, '-m', 'rt_dataprep', 'organize', str(src), str(out), GROUP_FLAG, *extra], capture_output=True, text=True)
+
+
+def organize_help(capfd, monkeypatch):
+    monkeypatch.setenv('COLUMNS', '300')  # one line per help entry: no wrapping inside a flag name
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['organize', '--help'])
+    assert exc.value.code == 0
+    return ' '.join(capfd.readouterr().out.split())
+
+
+def test_organize_help_lists_the_group_by_patient_id_flag_and_names_its_input(capfd, monkeypatch):
+    text = organize_help(capfd, monkeypatch)
+    assert GROUP_FLAG in text and 'MIM' in text and 'mixed' in text and 'study folders' in text and 'PatientID' in text
+    assert 'export root, one folder per patient;' in text  # the plain input is named first, the flag's input after it
+    assert 'with --group-by-patient-id' in text
+
+
+def test_the_flag_help_says_what_is_counted_and_what_stops_the_run(capfd, monkeypatch):
+    text = organize_help(capfd, monkeypatch)
+    assert 'not copied' in text and 'folder link' in text and 'nothing is copied' in text
+
+
+def test_the_group_flag_reaches_organize_as_a_keyword(calls):
+    cli.main(['organize', 'a', 'b', GROUP_FLAG, '--workers', '2', '--overwrite'])
+    assert calls == [('organize', ('a', 'b'), {'workers': 2, 'overwrite': True, 'group_by_patient_id': True})]
+
+
+def test_a_plain_organize_call_is_unchanged_by_the_flag(calls):
+    cli.main(['organize', 'a', 'b', '--overwrite'])
+    assert calls == [('organize', ('a', 'b'), {'workers': 'auto', 'overwrite': True})]  # no group_by_patient_id keyword at all
+
+
+def test_the_group_flag_is_refused_by_the_other_commands(capsys):
+    for argv in (['convert', 'a', 'b'], ['preprocess', 'a', 'b', '--rescale'], ['manifest', 'a']):
+        with pytest.raises(SystemExit) as exc:
+            cli.main([*argv, GROUP_FLAG])
+        assert exc.value.code == 2
+    assert 'unrecognized arguments' in capsys.readouterr().err
+
+
+def test_a_grouped_run_on_a_mim_layout_organizes_each_patient_and_prints_no_name(tmp_path):
+    import mim_layout as ml  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src', unreadable=True, zipped=True, hidden=True, root_level=True)
+    out = tmp_path / 'out'
+    result = grouped_cli(layout.root, out)
+    assert result.returncode == 0 and result.stdout == ''
+    with open(out / 'organize_report.csv', newline='') as handle:
+        rows = list(csv.DictReader(handle))
+    assert [(r['patient'], r['outcome']) for r in rows] == [(name, 'organized') for _, name, _ in layout.units()]
+    assert [p.name for p in out.iterdir() if p.is_dir()] == [name for _, name, _ in layout.units()]
+    assert 'first pass' in result.stderr  # grouped mode logs its one extra line, with counts only
+    assert [n for n in layout.every_name() if n in result.stderr] == [] and str(tmp_path) not in result.stderr
+
+
+def test_a_plain_run_on_a_mixed_layout_is_not_grouped(tmp_path):
+    import mim_layout as ml  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    result = subprocess.run([sys.executable, '-m', 'rt_dataprep', 'organize', str(layout.root), str(tmp_path / 'out')], capture_output=True, text=True)
+    assert 'first pass' not in result.stderr  # the grouped line appears only with the flag
+
+
+@pytest.mark.parametrize('reason', ['REASON_FIRST_PASS_IO', 'REASON_FIRST_PASS_LINK'])
+def test_each_grouped_stop_reason_is_on_the_fixed_message_list(reason, monkeypatch, capsys):
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    text = getattr(org, reason)
+
+    def stop(*args, **kwargs):
+        raise ValueError(text)
+    monkeypatch.setattr(cli, 'organize', stop)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['organize', 'a', 'b', GROUP_FLAG])
+    captured = capsys.readouterr()
+    assert exc.value.code == 1 and captured.out == '' and captured.err == f'rt_dataprep: {text}\n'
+    assert 'unexpected error' not in captured.err
+
+
+def stop_through_the_cli(layout, out, capfd, reason):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['organize', str(layout.root), str(out), GROUP_FLAG, '--workers', '1'])  # one worker: runs inline, so a patch applies
+    captured = capfd.readouterr()
+    assert exc.value.code == 1 and captured.out == ''
+    assert captured.err.splitlines()[-1] == f'rt_dataprep: {reason}' and 'unexpected error' not in captured.err
+    assert [n for n in layout.every_name() if n in captured.err] == [] and str(out.parent) not in captured.err
+    assert sorted(p.name for p in out.iterdir() if p.is_dir()) == []  # nothing was copied
+
+
+def test_an_io_error_in_the_first_pass_prints_the_fixed_text_and_exits_1(tmp_path, monkeypatch, capfd):
+    import mim_layout as ml  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real, victim = org._has_preamble, layout.files[ml.PATIENT_B][1]
+
+    def has_preamble(path):
+        if path == victim:
+            raise PermissionError(13, 'SYNTHETIC_secret_message')
+        return real(path)
+    monkeypatch.setattr(org, '_has_preamble', has_preamble)
+    stop_through_the_cli(layout, tmp_path / 'out', capfd, org.REASON_FIRST_PASS_IO)
+
+
+def test_an_unlistable_folder_prints_the_first_pass_io_text(tmp_path, monkeypatch, capfd):
+    import mim_layout as ml  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = os.scandir
+
+    def scandir(path='.'):
+        if Path(path).name == ml.MONTHS[1]:
+            raise PermissionError(13, 'SYNTHETIC_secret_message')
+        return real(path)
+    monkeypatch.setattr(os, 'scandir', scandir)
+    stop_through_the_cli(layout, tmp_path / 'out', capfd, org.REASON_FIRST_PASS_IO)
+
+
+def test_a_folder_link_prints_the_first_pass_link_text_and_exits_1(tmp_path, monkeypatch, capfd):
+    import mim_layout as ml  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    real = os.path.islink
+    monkeypatch.setattr(os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real(p))
+    stop_through_the_cli(layout, tmp_path / 'out', capfd, org.REASON_FIRST_PASS_LINK)
+
+
+def test_a_real_folder_link_stops_a_subprocess_run_with_the_link_text(tmp_path):
+    import mim_layout as ml  # noqa: PLC0415
+    from test_organize_group import make_folder_link  # noqa: PLC0415
+    from rt_dataprep import organize as org  # noqa: PLC0415
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    elsewhere = ml.build_mim_layout(tmp_path / 'elsewhere')
+    make_folder_link(layout.root / 'linked__Studies', elsewhere.root / ml.MONTHS[0])
+    result = grouped_cli(layout.root, tmp_path / 'out')
+    assert result.returncode == 1 and result.stdout == ''
+    assert result.stderr.splitlines()[-1] == f'rt_dataprep: {org.REASON_FIRST_PASS_LINK}' and 'unexpected error' not in result.stderr
+    assert [n for n in layout.every_name() if n in result.stderr] == []
+
+
+def test_an_unlisted_value_error_in_a_grouped_run_is_still_unexpected(monkeypatch, capsys):
+    def stop(*args, **kwargs):
+        raise ValueError('SYNTHETIC_secret_message')
+    monkeypatch.setattr(cli, 'organize', stop)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['organize', 'a', 'b', GROUP_FLAG])
+    err = capsys.readouterr().err
+    assert exc.value.code == 1 and err.startswith('rt_dataprep: unexpected error (ValueError at ') and 'SYNTHETIC_secret_message' not in err

@@ -12,7 +12,15 @@ from rt_dataprep.convert import REASON_INTERNAL, REASON_OUTSIDE_ORG, ConvertAbor
 from rt_dataprep.convert import REASON_LOCKED as CONVERT_REASON_LOCKED
 from rt_dataprep.manifest import MANIFEST_NAME, manifest
 from rt_dataprep.organize import REASON_INTERNAL as ORGANIZE_REASON_INTERNAL
-from rt_dataprep.organize import REASON_LOCKED, REASON_OUTSIDE_ROOT, REASON_OUTSIDE_SRC, OrganizeAborted, organize
+from rt_dataprep.organize import (
+    REASON_FIRST_PASS_IO,
+    REASON_FIRST_PASS_LINK,
+    REASON_LOCKED,
+    REASON_OUTSIDE_ROOT,
+    REASON_OUTSIDE_SRC,
+    OrganizeAborted,
+    organize,
+)
 from rt_dataprep.pool import MAX_WORKERS
 from rt_dataprep.preprocess import (
     REASON_AHE_OPTIONS,
@@ -37,6 +45,11 @@ WORKERS_HELP = ("number of patients processed in parallel, each in its own proce
                 "default 'auto' sizes it from the first processed patient's peak RAM (0.8 of available memory, capped by CPUs), "
                 "an integer sets it; output is the same for any value")
 REASON_NO_INPUT = 'the input root is not a folder (check the first path)'
+SRC_HELP = ('export root, one folder per patient; with --group-by-patient-id, a MIM-style export with patients mixed in study folders '
+            '(any folder depth, files directly in the root included)')
+GROUP_HELP = ("group every DICOM file under the export root by its exact PatientID header, not by folder, so an export that mixes patients "
+              "in month and study folders can be organized; a file with a blank PatientID, an unreadable header or a zip archive is counted, not copied; "
+              "a file or folder that cannot be read, or a folder link, stops the run and nothing is copied")
 OVERWRITE_HELP = "replace a patient's existing output folder once its new output holds at least one successful case"
 
 
@@ -79,10 +92,11 @@ def main(argv=None):
     parser.add_argument('--version', action=VersionAction)
     commands = parser.add_subparsers(dest='command', required=True)
     sub = commands.add_parser('organize', help='sort an export tree into <patient>/plan_<n>/ folders, one per RTPLAN')
-    sub.add_argument('src', help='export root, one folder per patient')
+    sub.add_argument('src', help=SRC_HELP)
     sub.add_argument('out', help='output root')
     sub.add_argument('--workers', type=workers_arg, default='auto', help=WORKERS_HELP)
     sub.add_argument('--overwrite', action='store_true', help=OVERWRITE_HELP)
+    sub.add_argument('--group-by-patient-id', action='store_true', help=GROUP_HELP)
     sub = commands.add_parser('convert', help='turn an organized tree into NIfTI files on the native CT grid, one folder per plan and one per study')
     sub.add_argument('org', help='organized root, from the organize command')
     sub.add_argument('out', help='output root, outside the organized root')
@@ -169,12 +183,13 @@ def main(argv=None):
             for name in SPLIT_NAMES:  # counts only, never the ids
                 print(f'{name}: {len(splits[name])} patients, {sum(map(len, splits[name].values()))} cases')
         else:
-            organize(args.src, args.out, workers=args.workers, overwrite=args.overwrite)
+            grouping = {'group_by_patient_id': True} if args.group_by_patient_id else {}  # plain organize is called exactly as before
+            organize(args.src, args.out, workers=args.workers, overwrite=args.overwrite, **grouping)
     except ValueError as exc:  # a fixed refusal text; any other ValueError is a bug, reported as below
         if str(exc) not in (REASON_OUTSIDE_ORG, REASON_OUTSIDE_INPUT, REASON_NO_STEPS, REASON_RESHAPE_CENTER, REASON_AHE_OPTIONS, REASON_HU_WINDOW,
                             REASON_MASK_RETENTION_LIMIT, REASON_DOSE_RETAINED_LIMIT, REASON_OUTSIDE_SRC, REASON_OUTSIDE_ROOT, REASON_INPUT_INSIDE_OUTPUT,
                             REASON_SIZE, REASON_NO_TRAIN, REASON_OVERLAP, REASON_EXISTS, REASON_COLUMNS, REASON_ROWS, REASON_LEGACY,
-                            REASON_LOCKED, CONVERT_REASON_LOCKED, PREPROCESS_REASON_LOCKED):
+                            REASON_LOCKED, CONVERT_REASON_LOCKED, PREPROCESS_REASON_LOCKED, REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK):
             parser.exit(1, unexpected(exc))
         parser.exit(1, f'rt_dataprep: {exc}\n')
     except ConvertAborted:  # the report is written; the text is fixed, nothing of the original reaches the terminal
