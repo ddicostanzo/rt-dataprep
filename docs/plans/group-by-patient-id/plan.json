@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "dicom_io: tag-limited first-pass read and an I/O error distinct from an unreadable header (D12)",
+      "depends_on": [],
+      "files": [
+        "src/rt_dataprep/dicom_io.py",
+        "tests/test_dicom_io.py"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/dicom_io.py": "modify",
+        "tests/test_dicom_io.py": "modify"
+      },
+      "test_approach": "RED/GREEN in tests/test_dicom_io.py with synthetic files from tests/synthetic_dicom.py written at test time: a valid file, a file truncated inside the header, a file whose late tag value fails conversion, and an OSError injected at open (monkeypatch). Run the full suite to prove plain organize is unaffected. Before organize.py changes, add a characterization test that pins organize_report.csv bytes and caplog messages (timing values masked) for the existing organize fixtures; it must stay green through task-05. Cover both the tag-limited and the grouped full read for the I/O and unreadable cases.",
+      "criteria": [
+        "A tag-limited reader returns PatientID, SOPInstanceUID and SeriesInstanceUID of a DICOM file without reading or converting the other elements (pydicom specific_tags)",
+        "An OSError raised while opening a file or reading its preamble surfaces as a distinct I/O exception type, not as OSError(REASON_UNREADABLE)",
+        "Any exception raised inside dcmread or a tag value access, including OSError subclasses or EOFError on a truncated header, surfaces as the unreadable outcome",
+        "read_header_core's existing behaviour for plain organize is unchanged (existing tests pass untouched)",
+        "pydicom is kept quiet for the whole access, value conversion included (vault: [[pydicom-validates-lazily-on-first-tag-access]])",
+        "Only pydicom-origin read errors become 'unreadable'; an error from our own code propagates (vault: [[tell-a-pydicom-missing-tag-from-our-own-bug]])",
+        "A blank PatientID read back as None or '' is reported as blank (vault: [[pydicom-empty-values-read-back-as-none-or-stripped]])",
+        "No exception message or log record carries a path, file name or tag value (vault: [[third-party-loader-errors-and-warnings-embed-phi-paths]])",
+        "A grouped full-header read (open and preamble read first, then the convert-every-value step) raises the distinct I/O exception for an OSError at open or preamble, and the unreadable outcome for anything inside dcmread or a value access"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "organize: grouped first pass (walk, classify, tag read in batches, units, blank-series set, counts, D7 stop)",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dataprep/organize.py",
+        "tests/test_organize_group.py",
+        "tests/mim_layout.py"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/organize.py": "modify",
+        "tests/test_organize_group.py": "create",
+        "tests/mim_layout.py": "create"
+      },
+      "test_approach": "tests/mim_layout.py builds a synthetic MIM-layout tree (month folders named <YYYY-MM>__Studies > study folders > one DICOM file per instance named by SOPInstanceUID, SYNTHETIC_ PatientIDs, two patients mixed in study folders, one patient across two months, plus optional blank-ID, unreadable, zip and root-level files) from tests/synthetic_dicom.py writers. Unit tests on the first-pass function: unit contents and order, counts, the blank-series set, the D7 stop for an unlistable folder and for an injected OSError, worker count under 'auto' via the pool seam.",
+      "criteria": [
+        "Every DICOM file under SRC at any depth, including files directly in SRC, joins the unit of its exact non-blank PatientID; hidden folders are skipped as in _walk",
+        "Units are (exact PatientID, sanitized name, sorted path list), ordered by the exact PatientID string; the exact ID reaches task A in memory only, never in a log or exception",
+        "Files with a blank PatientID and files with an unreadable header are in no unit and are counted",
+        "Zip archives are not opened and are counted as skipped",
+        "The (SOPInstanceUID, SeriesInstanceUID) pairs of blank-ID files are kept for the split-series guard",
+        "A folder that cannot be listed, an I/O error on any file, or a REASON_IO_ERROR row from _worker in the first pass makes the first-pass function raise the D7 stop with a new fixed REASON_ constant",
+        "Under workers 'auto' the first pass uses pool.usable_cpus() processes; an explicit int is used as given; work is split in file batches, not per top-level folder",
+        "A pool.Failed or Stop in the first pass makes the first-pass function raise, with only the exception type name logged",
+        "Log lines carry counts and fixed REASON_ constants only",
+        "A file truncated inside the header counts as unreadable, not as a D7 stop"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "organize(group_by_patient_id=True): units through task A/B, D8/D9/D10 refusals, grouped summary line",
+      "depends_on": [
+        "task-02"
+      ],
+      "files": [
+        "src/rt_dataprep/organize.py",
+        "tests/test_organize_group.py",
+        "tests/pool_workers.py",
+        "tests/mim_layout.py"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/organize.py": "modify",
+        "tests/test_organize_group.py": "modify",
+        "tests/pool_workers.py": "modify",
+        "tests/mim_layout.py": "modify"
+      },
+      "test_approach": "End-to-end organize() runs on the MIM-layout fixture with group_by_patient_id=True. Split series, changed-between-reads (via the _read_fn seam or by rewriting a file between passes) and full-read-only failure (a late tag value that fails conversion; confirm against pydicom that the tag-limited read passes it) each get a test. Full existing suite must stay green. End-to-end: blank-ID, unreadable, zip and root-level files (nothing under OUT for the first three; counts in the grouped line); REASON_OUTSIDE_SRC and the SRC-inside-OUT refusal with group_by_patient_id=True; D7 stop via an unlistable folder and an injected OSError.",
+      "criteria": [
+        "organize(src, out, group_by_patient_id=False) is the default and plain organize's report is byte-identical and its log lines match except timing values on the existing fixtures",
+        "In grouped mode task A, task B, _failure_row, _worker and handle take a unit; every refusal row is named from the unit's sanitized PatientID, never a folder name",
+        "_group, claim, skip, recover, publish and the report columns are unchanged",
+        "A patient holding a series that also has blank-ID slices not already present is refused REASON_SPLIT_SERIES",
+        "A file that is blank or carries another PatientID on the full read refuses its patient with a new fixed 'source changed during the run' reason; the run goes on",
+        "A file whose tag-limited read succeeded but whose full header read fails refuses its patient with a separate new fixed reason ('a header is unreadable on the full read'); the run goes on",
+        "A real I/O error in task A or B gives that patient's REASON_IO_ERROR row, as today",
+        "The existing summary line is unchanged; grouped mode adds one line with the blank-ID, unreadable and first-pass counts, and first-pass zips are added to the zips-skipped slot",
+        "The OUT-inside-SRC refusal and the SRC-inside-OUT refusal under --overwrite run before the first pass (vault: [[overwrite-swap-must-check-input-inside-output]])",
+        "D9 compares each file's full-read str(ds.get('PatientID','')) (the same conversion as the first pass) with the unit's exact PatientID, never the sanitized name; two IDs that sanitize alike with one file switched between them refuse with the D9 reason",
+        "In task A an OSError injected at open or preamble read gives that patient's REASON_IO_ERROR row, not the D10 reason",
+        "A D7 stop raises ValueError(<new REASON_>) after the empty report is written, the lock released and staging removed; no patient folder exists under OUT",
+        "Grouped task A reads only the unit's paths: no walk, no zip staging; a file that no longer reads as DICOM refuses with the D10 reason; a blank SOPInstanceUID still refuses REASON_NO_SOP_UID"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "CLI: organize --group-by-patient-id, fixed-reason allow-list, help text",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "src/rt_dataprep/__main__.py",
+        "tests/test_cli.py"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/__main__.py": "modify",
+        "tests/test_cli.py": "modify"
+      },
+      "test_approach": "CLI tests through the existing test_cli harness: --help lists the flag; a grouped run on the MIM fixture; each new stop reason printed as its fixed text with a non-zero exit, not 'unexpected error'.",
+      "criteria": [
+        "rt-dataprep organize --group-by-patient-id SRC OUT runs grouped organize; the flag appears in organize --help",
+        "Each new ValueError stop reason is on the CLI's fixed-message list and is printed verbatim with a non-zero exit",
+        "The organize src help text no longer says only 'one folder per patient' and names the flag's input",
+        "Plain organize CLI behaviour is unchanged"
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Grouped organize: equivalence, reruns, workers, PHI-free logs, source unchanged",
+      "depends_on": [
+        "task-04"
+      ],
+      "files": [
+        "tests/test_organize_group.py",
+        "tests/mim_layout.py"
+      ],
+      "file_ops": {
+        "tests/test_organize_group.py": "modify",
+        "tests/mim_layout.py": "modify"
+      },
+      "test_approach": "Integration tests over the MIM-layout fixture: plain organize on the same files pre-sorted into PatientID-named folders vs grouped organize; reruns with and without --overwrite; workers 1, 2 and auto; caplog and exception-text assertions over several grouped runs that together hit every refusal and stop; hashes of SRC before and after.",
+      "criteria": [
+        "Equivalence: on a fixture with no blank-ID, unreadable or duplicate files, grouped organize gives the same plan_<n>/ and misc_files/ file sets by SOPInstanceUID and the same report rows compared as a set as plain organize on the pre-sorted tree",
+        "A root-level DICOM file is organized under its patient",
+        "Two distinct PatientIDs that collide after sanitizing give one organized folder and one REASON_NAME_CLAIMED refusal; the PatientID that sorts first claims the name",
+        "Without --overwrite an existing patient folder is skipped REASON_EXISTS; with --overwrite it is replaced; output is identical for workers 1, 2 and auto",
+        "No synthetic PatientID, folder name or file name appears in any captured log record or exception message across the grouped runs",
+        "SRC's file list and content hashes are unchanged after grouped runs"
+      ]
+    },
+    {
+      "id": "task-06",
+      "title": "README: grouped organize for exports that are not one folder per patient",
+      "depends_on": [
+        "task-04"
+      ],
+      "files": [
+        "README.md"
+      ],
+      "file_ops": {
+        "README.md": "modify"
+      },
+      "test_approach": "Docs only; the existing test_examples suite and a manual read. Examples use SYNTHETIC_ identifiers only.",
+      "criteria": [
+        "README's Commands table and Input and output section describe --group-by-patient-id, the MIM folder layout it is meant for, and that blank-ID and unreadable files are counted not copied, zips skipped",
+        "README lists the new stop and refusal reasons and the accepted edge that a disk error inside the DICOM read counts as unreadable",
+        "README states that the grouping key is the PatientID header and that path sanitization is not de-identification (unchanged warning kept)"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03"
+    ],
+    [
+      "task-04"
+    ],
+    [
+      "task-05",
+      "task-06"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-08",
+    "spec": "docs/specs/2026-12-08-group-by-patient-id.md",
+    "profile": "project-profile.yml",
+    "merge_before": "rt-pipeline feat/mim-export-provenance (calls the flag)"
+  }
+}
