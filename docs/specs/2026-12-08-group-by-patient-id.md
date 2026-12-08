@@ -68,16 +68,16 @@ wrong patient.
   (pydicom-origin, e.g. a corrupt late tag) refuses its unit with its own fixed reason ("a header is unreadable on the
   full read"), distinct from D9's. Nothing is dropped silently.
 - D11 (review round 2, N3) First-pass worker count: under `'auto'` (the CLI default) the first pass uses
-  `usable_cpus()` processes (it holds only small tag reads, so `run_auto`'s memory probe is not needed); an explicit
+  `min(usable_cpus(), MAX_WORKERS)` processes (A3; it holds only small tag reads, so `run_auto`'s memory probe is not needed); an explicit
   `--workers N` is used as given. The per-patient phase keeps `run_auto` as today.
 - D12 (review round 2, N2) I/O versus unreadable, in grouped mode: an OSError raised while listing a folder, opening a
   file, or reading its preamble is **I/O** (D7 in the first pass; `REASON_IO_ERROR` row in task A/B). Any exception
   raised inside `dcmread` or a tag value access (including OSError subclasses or EOFError pydicom raises on truncated
   data) is **pydicom-origin**: D4 in the first pass, D10 in task A. Because `read_header_core` maps every failure to
   `OSError(REASON_UNREADABLE)`, grouped mode opens the file itself before handing it to pydicom (or `dicom_io` gains a
-  distinct I/O exception) so the two can be told apart; plain organize's behaviour is unchanged. Accepted exception to
-  the "stops the run" constraint: a disk error raised inside `dcmread` after the file opened cannot be told from bad
-  DICOM, so it counts as unreadable (D4) and shows up only in the grouped summary count.
+  distinct I/O exception) so the two can be told apart; plain organize's behaviour is unchanged. A disk error raised
+  inside `dcmread` after the file opened cannot be told from bad DICOM, so it counts as unreadable (D4) and, since
+  amendment A1, stops the run with the unreadable-header reason.
 
 ## Approach
 
@@ -118,8 +118,8 @@ first-pass datasets for task A (memory and pickling cost for large trees).
 4. A DICOM file directly in SRC (not in a sub-folder) is organized under its patient.
 5. A file with a missing or blank PatientID is not copied anywhere under OUT; the grouped summary line reports its
    count.
-6. A file with the DICOM preamble whose header read fails (pydicom-origin) is not copied; the grouped summary line
-   reports its count.
+6. A file with the DICOM preamble whose header read fails (pydicom-origin) is not copied; the first-pass line reports
+   its count and the run stops with `REASON_FIRST_PASS_UNREADABLE` (A1).
 7. A zip under SRC is not opened; nothing from it appears under OUT; it is counted in the zips-skipped count.
 8. A file that raises OSError in the first pass, or a folder that cannot be listed, stops the run before any patient
    is copied: no patient folder is published, the CLI prints the fixed reason and exits non-zero, the lock and staging
@@ -134,7 +134,7 @@ first-pass datasets for task A (memory and pickling cost for large trees).
 10a. A truncated file whose bytes after the preamble end inside the header counts as unreadable (D4/D12), not as an
     I/O stop; an OSError injected at file open or preamble read (test seam) is an I/O stop (D7) in the first pass and
     a `REASON_IO_ERROR` row in task A.
-10b. Under `--workers auto` the first pass runs on `usable_cpus()` processes (test via the pool seam).
+10b. Under `--workers auto` the first pass runs on `min(usable_cpus(), MAX_WORKERS)` processes (A3; test via the pool seam).
 11. Two distinct PatientIDs whose sanitized names collide (case-insensitively) produce one organized folder and one
     `REASON_NAME_CLAIMED` refusal, never a merged folder; the PatientID that sorts first claims the name.
 12. Reruns: without `--overwrite` an existing patient folder is skipped (`REASON_EXISTS`); with `--overwrite` it is
