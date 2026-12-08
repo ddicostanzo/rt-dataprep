@@ -91,3 +91,16 @@ Unchanged main on this Windows/DFS host: 2285 passed, 20 failed, 57 skipped. All
 - tests/test_preprocess.py::test_check_study_rows_refuses[symlink]
 - tests/test_preprocess.py::test_without_overwrite_a_dangling_link_at_the_output_name_is_an_existing_output
 - tests/test_preprocess_hardening.py::test_invalid_primary_support_masks_do_not_remove_images_or_add_a_manifest_column[symlink]
+
+## review-group-0 (task-01)
+
+Verdict PASS, no BLOCKING.
+- WARNING (carried to task-02): a file cut at bytes 132-140 reads as an empty dataset, so read_header_ids gives
+  (None, '', '') and would count as blank, not unreadable. task-02 treats a tag-limited result with no PatientID,
+  no SOPInstanceUID and no SeriesInstanceUID as unreadable, so the "truncated counts as unreadable" criterion holds.
+- Deferred NOTE: `_convert_every_value` (our code) runs inside read_header_grouped's catch-all; add a comment or a test
+  pinning that a RuntimeError there becomes unreadable on purpose.
+- Deferred NOTE: no test for an OSError from seek(0) in the preamble read.
+- Deferred NOTE: a backslash PatientID groups under str(MultiValue) and a UN value under "b'...'", same as plain
+  organize's str(ds.get('PatientID','')); grouping key is consistent with plain mode.
+- Deferred NOTE: the characterization test pins only one rerun log line; pin the whole masked list.
