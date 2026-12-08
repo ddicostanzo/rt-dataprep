@@ -104,3 +104,44 @@ Verdict PASS, no BLOCKING.
 - Deferred NOTE: a backslash PatientID groups under str(MultiValue) and a UN value under "b'...'", same as plain
   organize's str(ds.get('PatientID','')); grouping key is consistent with plain mode.
 - Deferred NOTE: the characterization test pins only one rerun log line; pin the whole masked list.
+
+## task-02
+
+Files changed: `src/rt_dataprep/organize.py`, `tests/test_organize_group.py` (new), `tests/mim_layout.py` (new), and this file. `organize()` is untouched
+(no keyword, no call to the new code); plain organize behaves as before.
+
+API in `rt_dataprep.organize` (task-03 wires it in):
+- `_first_pass(src_root, workers) -> FirstPass`. `src_root`: Path. `workers`: `'auto'` or an int.
+- `class Unit(NamedTuple)`: `patient_id` (exact header string, in memory only), `name` (`sanitize_path_component(patient_id)`), `paths` (sorted list of Path).
+- `class FirstPass(NamedTuple)`: `units` (list of Unit, ordered by the exact `patient_id` string, i.e. code point order, not casefolded), `blank_series`
+  (frozenset of `(SOPInstanceUID, SeriesInstanceUID)` of every blank-ID file; either element may be `''`, the D8 consumer filters a blank series as `_read_folder` does),
+  `blank` (int), `unreadable` (int), `zips` (int, zips skipped), `walked` (int, every file seen by the walk; hidden folders excluded; includes non-DICOM files).
+- `REASON_FIRST_PASS_IO = 'a folder or file of the source tree could not be listed or read; nothing was copied'`. The D7 stop is `ValueError(REASON_FIRST_PASS_IO)`
+  (no `__cause__`/`__context__`), raised for an unlistable folder or SRC, an OSError from the preamble check, a `HeaderIOError`, or a `REASON_IO_ERROR` row from `_worker`.
+  Add it to the CLI's fixed-message ValueError list in task-05. It is not logged by the first pass (the worker logs `REASON_IO_ERROR` itself); the caller writes the empty report.
+- A `pool.Failed` or `pool.Stop` (a `_worker` REASON_INTERNAL row) raises `OrganizeAborted(REASON_INTERNAL)` (no chain). Failed logs `organize: REASON_INTERNAL: <type name>`;
+  a Stop was already logged by `_worker` (type name + crash site). If both an I/O row and an internal one occur, the internal one wins. KeyboardInterrupt propagates from pool.run.
+- `FIRST_PASS_BATCH = 128` files per task (module constant; a test patches it). `_read_batch(_label, paths)` is the module-level picklable task fn, run through `_worker`
+  (`_worker` names a failure row from `folder.name`, so the first argument is `_FIRST_PASS_LABEL = Path('first-pass')`, a dummy; that row is never reported).
+- Batches: `sorted(_walk(src_root))` (walk in the parent, serial), cut into consecutive slices of `FIRST_PASS_BATCH`; a batch spans folders. Classification (`_has_preamble`) and
+  `dicom_io.read_header_ids` both run in the workers. Worker count: `pool.usable_cpus()` under `'auto'`, else the int as given, passed to `pool.run` (not `run_auto`), not
+  capped by the batch count. Any I/O row returns `pool.ABORT`, so no later batch starts.
+- One INFO line on success: `organize: first pass: %d files, %d patients, %d blank ID, %d unreadable, %d zips skipped, workers %d`. No other first-pass line of its own.
+
+Decisions:
+- A tag-limited read with no PatientID, no SOPInstanceUID and no SeriesInstanceUID counts as unreadable (the task-01 review WARNING). Side effect: a file with the preamble,
+  a blank PatientID AND no UIDs at all is unreadable rather than blank (not copied, counted, either way). Tested for cuts 132-140 and 142.
+- `HeaderIOError` is caught (and re-raised) before the plain `OSError` in `_read_batch`; a plain OSError from `read_header_ids` is the unreadable outcome.
+- Zips: counted from the preamble classification (`PK`), never opened (a test makes `zipfile.ZipFile` fail). A zip is counted even when a bad one would be refused in plain mode.
+- Non-DICOM, non-zip files (text, no preamble) are neither counted nor stop the run; they only add to `walked`.
+
+Gotchas:
+- `os.walk` does not follow directory symlinks, so a symlinked folder under SRC is silently not walked (same as plain organize inside a patient folder). Not in the task's criteria;
+  task-05/the spec may want to decide. A symlinked FILE is followed by `_has_preamble` (`is_file`).
+- `Path.is_file()` raises on EACCES (only ENOENT/ENOTDIR/EBADF/ELOOP are swallowed), so a permission error on stat is a D7 stop, as intended.
+- Unlistable-folder tests patch `os.scandir` for one folder name (os.walk looks `scandir` up in the os module); they must pass every other path through.
+- `tests/mim_layout.py`: `build_mim_layout(root, *, blank_id, unreadable, truncated, zipped, hidden, root_level) -> MimLayout` (`files` PatientID -> paths, `units()`, `blank_pairs`,
+  `blank_files`, `unreadable_files`, `zips`, `hidden_files`, `walked`, `series`, `every_name()` for the no-names-in-logs assertion) and `write_instance(folder, patient_id, series_uid, study_uid, sop_uid=None, tags=None)`
+  (no pixel data, file named by SOPInstanceUID, no extension). With `blank_id=True` one blank file sits in patient A's series `a1` (a split series for the D8 task); `truncated=True`
+  adds one file cut at 142 and one at 136 (the whole file it was cut from is removed). Files are written with `synthetic_dicom._dataset/_save` (private helpers, same test package).
+- No test changes a real ACL: the unlistable folder is simulated with `os.scandir`, I/O errors by patching `organize._has_preamble`, `dicom_io.open`, `dicom_io.read_header_ids` or `organize._read_batch`.

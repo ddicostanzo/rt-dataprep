@@ -17,6 +17,7 @@ import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from rt_dataprep import convert, dicom_io, pool
 from rt_dataprep.dicom_io import sanitize_path_component, write_report
@@ -38,11 +39,14 @@ REASON_NO_SOP_UID = 'a DICOM file has no or an empty SOPInstanceUID'
 REASON_INTERNAL = 'an unexpected error stopped the organizing; the report lists what was finished'
 REASON_ZIP_TOO_LARGE = 'zip archives in the source folder exceed the size or member cap; nothing kept'
 REASON_ZIP_UNREADABLE = 'a zip archive in the source folder cannot be read safely; nothing kept'
+REASON_FIRST_PASS_IO = 'a folder or file of the source tree could not be listed or read; nothing was copied'  # the grouped first pass's D7 stop (ValueError)
 REASON_LOCKED = 'another organize run holds the output root lock'
 LOCK_NAME = '.organize.lock'
 WARN_NO_LOCK = 'organize: the output root cannot be locked here; running without a lock and without removing leftover staging'
 WARN_STAGING_LEFT = 'organize: %d item(s) of the staging folder under the output root could not be removed; the next run removes them'
-MAX_UNZIP_BYTES = 16 * 2**30  # declared bytes of all zips in one source folder
+FIRST_PASS_BATCH = 128  # files per grouped first-pass task (tag reads are small); a batch may span folders: MIM has few, very large ones
+_FIRST_PASS_LABEL = Path('first-pass')  # _worker names a failure row from its folder argument; a first-pass row is never reported
+MAX_UNZIP_BYTES = 16 * 2**30 # declared bytes of all zips in one source folder
 MAX_ZIP_MEMBERS = 200_000  # non-directory members of all zips in one source folder
 _ZIP_METHODS = {0, 8}  # stored, deflate: zipfile bounds bzip2/lzma output only on recent patch releases (#243)
 _ZIP_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, UnicodeDecodeError, NotImplementedError, RuntimeError)
@@ -371,6 +375,100 @@ def _has_preamble(path):
     with open(path, 'rb') as handle:
         head = handle.read(132)
     return 'dicom' if head[128:] == b'DICM' else 'zip' if head[:4] == b'PK\x03\x04' else None
+
+
+class Unit(NamedTuple):
+    """One patient of a grouped run: every DICOM file under SRC whose header holds this exact PatientID."""
+    patient_id: str  # the exact header string: in memory only, never in a log line or an exception
+    name: str  # sanitize_path_component(patient_id)
+    paths: list  # sorted
+
+
+class FirstPass(NamedTuple):
+    units: list  # [Unit], ordered by the exact patient_id string
+    blank_series: frozenset  # {(SOPInstanceUID, SeriesInstanceUID)} of every blank-ID file (the split-series guard, D8)
+    blank: int  # DICOM files with a blank PatientID: in no unit
+    unreadable: int  # files with the preamble whose tag-limited header read fails: in no unit
+    zips: int  # zip archives: not opened
+    walked: int  # every file the walk saw (hidden folders excluded)
+
+
+def _first_pass(src_root, workers):
+    """
+    The grouped first pass (D2-D5, D7, D8, D11): walk `src_root`, classify every file by its preamble and read PatientID, SOPInstanceUID
+    and SeriesInstanceUID of each DICOM file with a tag-limited read, in batches of FIRST_PASS_BATCH files spread over the pool.
+    `workers`: 'auto' runs usable_cpus() processes (these are small reads: no memory probe), an int is used as given.
+    Returns a FirstPass. ValueError(REASON_FIRST_PASS_IO) when a folder cannot be listed or any file hits an I/O error (including a
+    REASON_IO_ERROR row from _worker); OrganizeAborted(REASON_INTERNAL) after a pool.Failed or Stop (only the type name is logged).
+    Nothing here puts a PatientID, folder name or path in a log line or an exception.
+    """
+    try:
+        paths = sorted(_walk(src_root))
+    except OSError:  # its message names the folder
+        paths = None
+    if paths is None:  # raised here, after the except block: nothing of the original is chained
+        raise ValueError(REASON_FIRST_PASS_IO)
+    count = pool.usable_cpus() if workers == 'auto' else workers
+    tasks = [pool.Task(_worker, (_read_batch, _FIRST_PASS_LABEL, paths[i:i + FIRST_PASS_BATCH])) for i in range(0, len(paths), FIRST_PASS_BATCH)]
+    by_id, pairs, blank, unreadable, zips = defaultdict(list), set(), 0, 0, 0
+    failures = []  # reasons: REASON_IO_ERROR rows from _worker, else REASON_INTERNAL
+
+    def handle(i, result):
+        nonlocal blank, unreadable, zips
+        if isinstance(result, pool.Failed):  # escaped the worker wrapper: only the type name is known
+            log.error('organize: %s: %s', REASON_INTERNAL, result.type_name)
+            failures.append(REASON_INTERNAL)
+            return pool.ABORT
+        value, failure = result
+        if failure is not None:  # already logged by _worker (fixed reason; or type and crash site)
+            failures.append(failure.reason)
+            return pool.ABORT  # no further batch is submitted
+        ids, blank_pairs, bad, skipped = value
+        for path, patient_id in ids:
+            by_id[patient_id].append(path)
+        pairs.update(blank_pairs)
+        blank, unreadable, zips = blank + len(blank_pairs), unreadable + bad, zips + skipped
+        return None
+
+    pool.run(count, tasks, handle)
+    if any(reason != REASON_IO_ERROR for reason in failures):
+        raise OrganizeAborted(REASON_INTERNAL)
+    if failures:
+        raise ValueError(REASON_FIRST_PASS_IO)
+    units = [Unit(patient_id, sanitize_path_component(patient_id), sorted(by_id[patient_id])) for patient_id in sorted(by_id)]
+    log.info('organize: first pass: %d files, %d patients, %d blank ID, %d unreadable, %d zips skipped, workers %d',
+             len(paths), len(units), blank, unreadable, zips, count)  # counts only
+    return FirstPass(units, frozenset(pairs), blank, unreadable, zips, len(paths))
+
+
+def _read_batch(_label, paths):
+    """
+    First-pass task for one batch of files: ([(path, exact PatientID)], [(SOPInstanceUID, SeriesInstanceUID) of blank-ID files],
+    unreadable count, zip count). An OSError from the preamble check or a HeaderIOError propagates (D7: _worker makes it the I/O row);
+    a plain OSError from read_header_ids is pydicom-origin (D4). A tag-limited read with no PatientID, SOPInstanceUID or
+    SeriesInstanceUID at all is unreadable, not blank: pydicom reads a file cut at bytes 132-140 as an empty dataset.
+    """
+    ids, blank, unreadable, zips = [], [], 0, 0
+    for path in paths:
+        kind = _has_preamble(path)
+        if kind == 'zip':
+            zips += 1
+        if kind != 'dicom':
+            continue
+        try:
+            found = dicom_io.read_header_ids(path)
+        except dicom_io.HeaderIOError:  # an OSError subclass: before the plain OSError below
+            raise
+        except OSError:  # OSError(REASON_UNREADABLE): not parseable
+            unreadable += 1
+            continue
+        if found.patient_id is not None:
+            ids.append((path, found.patient_id))
+        elif found.sop_instance_uid or found.series_instance_uid:
+            blank.append((found.sop_instance_uid, found.series_instance_uid))
+        else:
+            unreadable += 1
+    return ids, blank, unreadable, zips
 
 
 def _zip_scan(path):
