@@ -547,14 +547,56 @@ def test_a_grouped_run_organizes_every_patient_from_the_mixed_tree(tmp_path):
     assert out_listing(tmp_path / 'out') == [ml.PATIENT_A, ml.PATIENT_B]
 
 
-def test_a_grouped_run_equals_plain_organize_on_the_presorted_tree(tmp_path):
+def report_rows(out):
+    """The report file's data rows as a set of cell tuples (what the report says, whatever the row order)."""
+    header, *rows = report_cells(out)
+    assert header == EMPTY_REPORT[0]
+    return {tuple(row) for row in rows}
+
+
+def sop_sets(out):
+    """{folder relative to out: {SOPInstanceUID}}: the plan_<n>/ and misc_files/ file sets of every patient."""
+    sets = {}
+    for folder, sop in placed(out):
+        sets.setdefault(folder, set()).add(sop)
+    return sets
+
+
+@pytest.mark.parametrize('workers', [1, 2, 'auto'])
+def test_a_grouped_run_equals_plain_organize_on_the_presorted_tree(tmp_path, workers):
     build_mixed(tmp_path / 'src')
     presort(tmp_path / 'src', tmp_path / 'sorted')
-    one = grouped(tmp_path / 'src', tmp_path / 'out_grouped')
+    one = grouped(tmp_path / 'src', tmp_path / 'out_grouped', workers=workers)
     plain = org.organize(tmp_path / 'sorted', tmp_path / 'out_plain')
     assert set(row_tuples(one)) == set(row_tuples(plain)) and len(one.rows) == len(plain.rows) == 2
     assert [r.plans for r in one.rows] == [2, 0]  # patient A has two plans, B only imaging
-    assert placed(tmp_path / 'out_grouped') == placed(tmp_path / 'out_plain') and placed(tmp_path / 'out_plain')
+    assert report_rows(tmp_path / 'out_grouped') == report_rows(tmp_path / 'out_plain') and len(report_rows(tmp_path / 'out_plain')) == 2  # the report files, as sets
+    grouped_sets, plain_sets = sop_sets(tmp_path / 'out_grouped'), sop_sets(tmp_path / 'out_plain')
+    assert grouped_sets == plain_sets  # the same file set (by SOPInstanceUID) in every plan_<n>/ and misc_files/
+    assert set(grouped_sets) == {f'{ml.PATIENT_A}/plan_1', f'{ml.PATIENT_A}/plan_2', f'{ml.PATIENT_B}/misc_files'}
+    assert placed(tmp_path / 'out_grouped') == placed(tmp_path / 'out_plain')
+    assert out_listing(tmp_path / 'out_grouped') == out_listing(tmp_path / 'out_plain') == [ml.PATIENT_A, ml.PATIENT_B]  # nothing else is left in OUT
+
+
+def test_a_root_level_file_is_organized_under_its_patient_and_still_equals_plain_organize(tmp_path):
+    build_mixed(tmp_path / 'src')
+    root_series = sd.write_ct_series(tmp_path / 'src', np.zeros((2, 4, 4)), patient_id=ml.PATIENT_B, prefix='ctroot')  # directly in SRC, no folder at all
+    root_files = [p for p in (tmp_path / 'src').iterdir() if p.is_file()]
+    assert root_series and len(root_files) == 2
+    root_sops = {pydicom.dcmread(p, stop_before_pixels=True).SOPInstanceUID for p in root_files}
+    presort(tmp_path / 'src', tmp_path / 'sorted')
+    one = grouped(tmp_path / 'src', tmp_path / 'out_grouped')
+    plain = org.organize(tmp_path / 'sorted', tmp_path / 'out_plain')
+    assert [(r.patient, r.outcome) for r in one.rows] == [(ml.PATIENT_A, org.OUTCOME_ORGANIZED), (ml.PATIENT_B, org.OUTCOME_ORGANIZED)]
+    held = {sop for sop in sop_sets(tmp_path / 'out_grouped')[f'{ml.PATIENT_B}/misc_files']}
+    assert root_sops <= held  # each root-level file sits under its own patient
+    assert not root_sops & {sop for folder, sop in placed(tmp_path / 'out_grouped') if folder.startswith(ml.PATIENT_A)}
+    assert set(row_tuples(one)) == set(row_tuples(plain)) and sop_sets(tmp_path / 'out_grouped') == sop_sets(tmp_path / 'out_plain')
+
+
+def output_of(out):
+    """What a run left: every file's path and hash under OUT, and the report's rows (the report file's own name carries a time)."""
+    return {path: digest for path, digest in ml.snapshot(out).items() if not Path(path).name.startswith('organize_report')}, report_rows(out)
 
 
 def test_grouped_output_is_the_same_for_one_and_two_workers(tmp_path):
@@ -563,6 +605,15 @@ def test_grouped_output_is_the_same_for_one_and_two_workers(tmp_path):
     two = grouped(tmp_path / 'src', tmp_path / 'out2', workers=2)
     assert one.rows == two.rows
     assert placed(tmp_path / 'out1') == placed(tmp_path / 'out2') and placed(tmp_path / 'out1')
+
+
+def test_grouped_output_is_the_same_for_workers_1_2_and_auto(tmp_path):
+    build_mixed(tmp_path / 'src')
+    runs = {workers: grouped(tmp_path / 'src', tmp_path / f'out_{workers}', workers=workers) for workers in (1, 2, 'auto')}
+    assert runs[1].rows == runs[2].rows == runs['auto'].rows and len(runs[1].rows) == 2
+    reference, rows = output_of(tmp_path / 'out_1')
+    assert any(digest for digest in reference.values()) and rows
+    assert output_of(tmp_path / 'out_2') == output_of(tmp_path / 'out_auto') == (reference, rows)  # same paths, same bytes, same report rows
 
 
 def test_a_grouped_rerun_skips_and_overwrite_replaces(tmp_path):
@@ -574,6 +625,33 @@ def test_a_grouped_rerun_skips_and_overwrite_replaces(tmp_path):
     assert [r.outcome for r in replaced.rows] == [org.OUTCOME_ORGANIZED] * 2
 
 
+@pytest.mark.parametrize('workers', [1, 2, 'auto'])
+def test_without_overwrite_an_existing_folder_is_skipped_and_with_overwrite_it_is_replaced(tmp_path, caplog, workers):
+    build_mixed(tmp_path / 'src')
+    out = tmp_path / 'out'
+    grouped(tmp_path / 'src', out, workers=workers)
+    first = output_of(out)
+    stray = [out / ml.PATIENT_A / 'stray_note', out / ml.PATIENT_B / 'misc_files' / 'stray_note']  # a stray file shows whether a folder was left alone or replaced
+    for path in stray:
+        path.write_text('left by a person')
+    marked = output_of(out)
+    assert marked != first
+    caplog.set_level(logging.INFO)
+    again = grouped(tmp_path / 'src', out, workers=workers)
+    assert [(r.patient, r.outcome, r.reason) for r in again.rows] == [(ml.PATIENT_A, org.OUTCOME_SKIPPED, org.REASON_EXISTS), (ml.PATIENT_B, org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
+    assert output_of(out)[0] == marked[0] and all(path.exists() for path in stray)  # skipped: not a byte touched
+    assert report_rows(out) == {(ml.PATIENT_A, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS), (ml.PATIENT_B, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS)}
+    caplog.clear()
+    replaced = grouped(tmp_path / 'src', out, workers=workers, overwrite=True)
+    assert [(r.patient, r.outcome, r.reason) for r in replaced.rows] == [(ml.PATIENT_A, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, org.OUTCOME_ORGANIZED, '')]
+    assert not stray[0].exists()  # patient A has plans: its old folder is replaced
+    assert stray[1].exists()  # patient B is imaging-only: with no plan to publish the old folder is kept (as plain organize does), hence '1 replaced, 1 kept'
+    stray[1].unlink()
+    assert output_of(out) == first  # the replaced folder equals the first run's, and nothing else changed
+    assert summary_lines(caplog)[0].endswith('; 1 replaced, 1 kept')
+    assert out_listing(out) == [ml.PATIENT_A, ml.PATIENT_B]  # no .old or .partial left behind
+
+
 def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
     layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, zipped=True, root_level=True)
 
@@ -582,6 +660,25 @@ def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
     before = state()
     grouped(layout.root, tmp_path / 'out', workers=2)
     assert state() == before
+
+
+def test_the_source_tree_is_unchanged_after_grouped_runs(tmp_path, monkeypatch):
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    late, _ = ml.write_instance(layout.root / 'late', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
+    ml.corrupt_late_value(late)
+    before = ml.snapshot(layout.root)
+    assert len([digest for digest in before.values() if digest]) >= 20
+    grouped(layout.root, tmp_path / 'out', workers=2)  # organized and refused patients; blank, unreadable, zipped and hidden files around them
+    assert ml.snapshot(layout.root) == before
+    grouped(layout.root, tmp_path / 'out')  # a rerun: every patient skipped
+    grouped(layout.root, tmp_path / 'out', overwrite=True, workers='auto')  # a rerun that replaces
+    assert ml.snapshot(layout.root) == before
+    real = os.scandir
+    with monkeypatch.context() as patch:  # a run stopped by the D7 stop
+        patch.setattr(os, 'scandir', lambda path='.': (_ for _ in ()).throw(PermissionError(13, LEAK)) if Path(path).name == ml.MONTHS[1] else real(path))
+        with pytest.raises(ValueError):
+            grouped(layout.root, tmp_path / 'out_stopped')
+    assert ml.snapshot(layout.root) == before
 
 
 # ---------------------------------------------------------------- blank, unreadable, zip and root-level files end to end
@@ -915,6 +1012,22 @@ def test_two_ids_differing_only_by_whitespace_collide_on_the_name_claim(tmp_path
     assert len(under(tmp_path / 'out' / 'SYNTHETIC_pad')) == 1  # never a merged folder
 
 
+@pytest.mark.parametrize('workers', [1, 2])
+def test_ids_that_collide_after_sanitizing_give_one_folder_and_the_first_sorting_id_claims_it(tmp_path, workers):
+    ids = ['SYNTHETIC_K_Z', 'SYNTHETIC_k/z', 'SYNTHETIC_k_z']  # one sanitized name apart from case; the exact strings sort in this order
+    assert ids == sorted(ids) and len({org.sanitize_path_component(pid).casefold() for pid in ids}) == 1
+    root, study, files = tmp_path / 'src', generate_uid(), {}
+    for folder, pid in zip(('SYNTHETIC_m3', 'SYNTHETIC_m2', 'SYNTHETIC_m1'), ids, strict=True):  # the claimant's file sits in the LAST folder: the claim follows the ID, not the path order
+        files[pid] = [ml.write_instance(root / folder, pid, generate_uid(), study)[0]]
+    files[ids[0]].append(ml.write_instance(root / 'SYNTHETIC_m3', ids[0], generate_uid(), study)[0])  # the claimant holds two files
+    report = grouped(root, tmp_path / 'out', workers=workers)
+    assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_ORGANIZED, ''), (org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED), (org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
+    assert [r.patient.casefold() for r in report.rows] == ['synthetic_k_z'] * 3
+    assert len(out_listing(tmp_path / 'out')) == 1  # one folder, never a merged one
+    held = {p.name for p in (tmp_path / 'out').rglob('*') if p.is_file() and not p.name.startswith('organize_report') and p.name != org.LOCK_NAME}
+    assert held == {p.name for p in files[ids[0]]} and len(held) == 2  # only the claimant's two files
+
+
 # ---------------------------------------------------------------- root checks come before the first pass (criterion 13)
 
 def forbid_first_pass(monkeypatch):
@@ -1021,3 +1134,79 @@ def test_a_grouped_run_over_every_kind_of_file_logs_no_name(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     grouped(layout.root, tmp_path / 'out', workers=2)
     no_names_in_logs(caplog, layout)
+
+
+def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every_refusal_and_stop(tmp_path, caplog, monkeypatch):
+    # Grouped mode cannot reach REASON_MIXED_IDS, NO_DICOM, NO_ID, OUTSIDE_ROOT or the zip refusals (a unit holds one sanitized id, zips are never staged).
+    ext_pid, claimed_pid, nosop_pid = 'SYNTHETIC_MIM_C', 'SYNTHETIC_MIM_c', 'SYNTHETIC_MIM_NOSOP'
+    layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, unreadable=True, truncated=True, zipped=True, hidden=True, root_level=True)
+    late, _ = ml.write_instance(layout.root / 'SYNTHETIC_late_dir', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
+    ml.corrupt_late_value(late)  # patient B: refused, the full read fails
+    victim, _ = ml.write_instance(layout.root / 'SYNTHETIC_c_dir', ext_pid, generate_uid(), generate_uid())  # patient C: organized, and the target of the injections
+    ml.write_instance(layout.root / 'SYNTHETIC_c_dir', claimed_pid, generate_uid(), generate_uid())  # collides with C after sanitizing: NAME_CLAIMED
+    ml.write_instance(layout.root / 'SYNTHETIC_nosop_dir', nosop_pid, generate_uid(), generate_uid(), tags={'SOPInstanceUID': ''})  # NO_SOP_UID
+    ids = {ml.PATIENT_A, ml.PATIENT_B, ext_pid, claimed_pid, nosop_pid}
+    rows, stops_seen = set(), set()
+    caplog.set_level(logging.DEBUG)
+
+    def run(out, **kwargs):
+        try:
+            report = grouped(layout.root, tmp_path / out, **kwargs)
+        except (ValueError, org.OrganizeAborted) as stop:
+            assert stop.__cause__ is None and stop.__context__ is None  # nothing of an original error is chained
+            stops_seen.add(str(stop))
+            exception_text.extend([str(stop), repr(stop), *map(str, stop.args)])
+            return None
+        rows.update(r.reason for r in report.rows)
+        return report
+
+    def failing(error):
+        def raiser(*args, **kwargs):
+            raise error
+        return raiser
+
+    exception_text = []
+    original = victim.read_bytes()
+    real_scandir, real_islink, real_preamble, real_copy = os.scandir, os.path.islink, org._has_preamble, org._copy_all
+
+    run('out', workers=2)  # B, A, the collision, the missing SOPInstanceUID, blank, unreadable, zipped and hidden files in one run
+    run('out')  # a rerun: REASON_EXISTS
+    run('out', overwrite=True, workers='auto')
+    with monkeypatch.context() as patch:  # D9: a file of patient C turns blank between the reads
+        after_first_pass(patch, lambda _: ml.rewrite_instance(victim, PatientID=None))
+        run('out_changed')
+    victim.write_bytes(original)
+    for where, injected in io_injections(victim).items():  # an I/O error in task A
+        with monkeypatch.context() as patch:
+            after_first_pass(patch, lambda _, patch=patch, injected=injected: patch.setattr(dicom_io, 'open', injected, raising=False))
+            run(f'out_io_{where.split()[0]}')
+    with monkeypatch.context() as patch:  # an I/O error in task B
+        patch.setattr(org, '_copy_all', lambda paths, folder, staging=None: failing(PermissionError(13, LEAK))() if ext_pid in folder.parent.name else real_copy(paths, folder, staging))
+        run('out_copy')
+    stops = {  # the stops: each patches one seam and writes nothing
+        'out_list': (os, 'scandir', lambda path='.': failing(PermissionError(13, LEAK))() if Path(path).name == ml.MONTHS[1] else real_scandir(path)),
+        'out_preamble': (org, '_has_preamble', lambda path: failing(PermissionError(13, LEAK))() if path == victim else real_preamble(path)),
+        'out_link': (os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real_islink(p)),
+        'out_internal': (org, '_read_batch', failing(KeyError(LEAK))),
+        'out_locked': (dicom_io, 'lock_root', failing(ValueError(org.REASON_LOCKED))),
+    }
+    for out, (owner, attribute, replacement) in stops.items():
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, attribute, replacement)
+            run(out)
+    inner = ml.build_mim_layout(tmp_path / 'inner' / 'src')  # a second tree, only to hold SRC inside OUT
+    for src, out, kwargs in ((layout.root, layout.root / 'out_inside', {}), (inner.root, tmp_path / 'inner', {'overwrite': True})):  # the two root checks
+        with pytest.raises(ValueError) as stop:
+            grouped(src, out, **kwargs)
+        stops_seen.add(str(stop.value))
+        exception_text.extend([str(stop.value), repr(stop.value)])
+    names_extra = inner.every_name()
+
+    assert {org.REASON_EXISTS, org.REASON_NAME_CLAIMED, org.REASON_SPLIT_SERIES, org.REASON_SOURCE_CHANGED, org.REASON_FULL_READ_FAILED,
+            org.REASON_IO_ERROR, org.REASON_NO_SOP_UID} <= rows
+    assert {org.REASON_FIRST_PASS_IO, org.REASON_FIRST_PASS_LINK, org.REASON_OUTSIDE_SRC, dicom_io.REASON_INPUT_INSIDE_OUTPUT, org.REASON_LOCKED,
+            org.REASON_INTERNAL} <= stops_seen
+    text = '\n'.join([*(f'{r.getMessage()}\n{r.exc_text or ""}' for r in caplog.records), *exception_text])
+    assert caplog.records and LEAK not in text
+    names = layout.every_name() | names_extra | ids | {tmp_path.as_posix(), str(tmp_path)}
+    assert [name for name in names if name in text] == []

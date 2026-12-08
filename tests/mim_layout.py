@@ -7,6 +7,7 @@ Study folders mix two patients, and one patient is spread over both month folder
 (each adds files and is described by the returned MimLayout): blank-ID files, a file whose header cannot be parsed, files
 cut inside the header, a zip, a hidden folder, files directly in the root.
 """
+import hashlib
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -140,3 +141,9 @@ def corrupt_late_value(path):
     data, old = path.read_bytes(), b'\x28\x00\x10\x00US\x02\x00'
     assert data.count(old) == 1
     path.write_bytes(data.replace(old, old.replace(b'US', b'UL')))
+
+
+def snapshot(root):
+    """{path relative to root: sha256 of its content, or None for a folder} for everything under root: the file list and the content hashes."""
+    root = Path(root)
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None for p in sorted(root.rglob('*'))}

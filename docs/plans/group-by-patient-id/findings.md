@@ -258,3 +258,22 @@ Checks: no test reads README.md (tests/test_examples.py runs the example scripts
 
 Doc/code mismatch: none found. The README quotes `REASON_FIRST_PASS_IO`, `REASON_FIRST_PASS_LINK`, `REASON_SPLIT_SERIES`, `REASON_SOURCE_CHANGED`, `REASON_FULL_READ_FAILED`, `REASON_IO_ERROR` and
 `REASON_NAME_CLAIMED` verbatim from organize.py. Not covered: the `--help` text (`GROUP_HELP`) still says "a file or folder that cannot be read" without the "cannot be opened" wording or the hidden-link note (deferred NOTE of review-group-3).
+## task-05
+
+Files changed: `tests/test_organize_group.py`, `tests/mim_layout.py` (the declared two), and this file. `src/` untouched; no src bug found.
+
+Tests added or extended (all synthetic, built at test time):
+- Equivalence: `test_a_grouped_run_equals_plain_organize_on_the_presorted_tree` is now parametrized over workers 1, 2 and 'auto' and also compares the report file's rows as a set, the file sets by SOPInstanceUID per `plan_<n>/` and `misc_files/` (exact folder names pinned), and that OUT holds nothing else.
+- `test_a_root_level_file_is_organized_under_its_patient_and_still_equals_plain_organize`: a CT series directly in SRC joins its patient, and plain organize on the presorted tree agrees.
+- Name claims: `test_ids_that_collide_after_sanitizing_give_one_folder_and_the_first_sorting_id_claims_it` (three IDs, workers 1 and 2, the claimant's file in the last-sorting folder).
+- Reruns/workers: `test_grouped_output_is_the_same_for_workers_1_2_and_auto` (paths, bytes, report rows) and `test_without_overwrite_an_existing_folder_is_skipped_and_with_overwrite_it_is_replaced` (workers 1, 2, auto; a stray file proves skip versus replace).
+- Source unchanged: `test_the_source_tree_is_unchanged_after_grouped_runs` (file list and sha256 over a normal run, a rerun, an overwrite run and a D7 stop; new helper `mim_layout.snapshot`).
+- PHI: `test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every_refusal_and_stop` runs 14 grouped runs and asserts the set of row reasons (EXISTS, NAME_CLAIMED, SPLIT_SERIES, SOURCE_CHANGED, FULL_READ_FAILED, IO_ERROR in A and B, NO_SOP_UID) and of stops (FIRST_PASS_IO, FIRST_PASS_LINK, OUTSIDE_SRC, INPUT_INSIDE_OUTPUT, LOCKED, INTERNAL) were all hit, then that no ID, folder or file name (`MimLayout.every_name()`), no tmp path and no injected secret is in any log record, `exc_text` or exception text.
+- The three older tests this supersedes (1 vs 2 workers, rerun, source unchanged) were kept untouched.
+
+Decisions and gotchas:
+- Overwrite keeps the old folder of an imaging-only patient (no plan to publish, `publish(success=bool(cases))`): the rerun test expects '1 replaced, 1 kept' and a surviving stray file there; plain organize does the same.
+- REASON_LOCKED is injected (`dicom_io.lock_root` patched) because Windows has no lock. Unreachable in grouped mode and so not asserted: MIXED_IDS, NO_DICOM, NO_ID, OUTSIDE_ROOT, zip refusals.
+- A refusal before the claim does not claim the name, so the NAME_CLAIMED pair in the PHI test uses two IDs that are both organizable (a refused patient never claims).
+- The report file name carries a time: compare report rows, not file names. Injection tests patch module attributes, so they run with workers 1.
+- `workers='auto'` runs the probe patient inline, then the pool; each 'auto' or 2-worker grouped run costs seconds on Windows (spawn), so the file takes about 3 minutes.
