@@ -1062,7 +1062,7 @@ def test_an_unlistable_folder_prints_the_first_pass_io_text(tmp_path, monkeypatc
     real = os.scandir
 
     def scandir(path='.'):
-        if Path(path).name == ml.MONTHS[1]:
+        if not isinstance(path, int) and Path(path).name == ml.MONTHS[1]:
             raise PermissionError(13, 'SYNTHETIC_secret_message')
         return real(path)
     monkeypatch.setattr(os, 'scandir', scandir)
