@@ -169,7 +169,7 @@ def test_a_folder_that_cannot_be_listed_stops_the_first_pass(tmp_path, monkeypat
     real, locked = os.scandir, ml.MONTHS[1]
 
     def scandir(path='.'):
-        if Path(path).name == locked:
+        if not isinstance(path, int) and Path(path).name == locked:
             raise PermissionError(13, LEAK)  # what an unlistable folder raises (no ACL is changed)
         return real(path)
     monkeypatch.setattr(os, 'scandir', scandir)
@@ -686,7 +686,7 @@ def test_the_source_tree_is_unchanged_after_grouped_runs(tmp_path, monkeypatch):
     assert ml.snapshot(layout.root) == before
     real = os.scandir
     with monkeypatch.context() as patch:  # a run stopped by the D7 stop
-        patch.setattr(os, 'scandir', lambda path='.': (_ for _ in ()).throw(PermissionError(13, LEAK)) if Path(path).name == ml.MONTHS[1] else real(path))
+        patch.setattr(os, 'scandir', lambda path='.': (_ for _ in ()).throw(PermissionError(13, LEAK)) if not isinstance(path, int) and Path(path).name == ml.MONTHS[1] else real(path))
         with pytest.raises(ValueError):
             grouped(layout.root, tmp_path / 'out_stopped')
     assert ml.snapshot(layout.root) == before
@@ -1111,7 +1111,7 @@ def unlistable(monkeypatch, layout):
     real, locked = os.scandir, ml.MONTHS[1]
 
     def scandir(path='.'):
-        if Path(path).name == locked:
+        if not isinstance(path, int) and Path(path).name == locked:
             raise PermissionError(13, LEAK)
         return real(path)
     monkeypatch.setattr(os, 'scandir', scandir)
@@ -1229,7 +1229,7 @@ def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every
         patch.setattr(org, '_copy_all', lambda paths, folder, staging=None: failing(PermissionError(13, LEAK))() if ext_pid in folder.parent.name else real_copy(paths, folder, staging))
         run('out_copy')
     stops = {  # the stops: each patches one seam and writes nothing
-        'out_list': (os, 'scandir', lambda path='.': failing(PermissionError(13, LEAK))() if Path(path).name == ml.MONTHS[1] else real_scandir(path)),
+        'out_list': (os, 'scandir', lambda path='.': failing(PermissionError(13, LEAK))() if not isinstance(path, int) and Path(path).name == ml.MONTHS[1] else real_scandir(path)),
         'out_preamble': (org, '_has_preamble', lambda path: failing(PermissionError(13, LEAK))() if path == victim else real_preamble(path)),
         'out_link': (os.path, 'islink', lambda p: Path(p).name == ml.MONTHS[1] or real_islink(p)),
         'out_internal': (org, '_read_batch', failing(KeyError(LEAK))),
