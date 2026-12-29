@@ -124,12 +124,27 @@ export/
 ```
 
 `organize` reads DICOM files with a DICOM preamble and copies them into `<patient>/plan_<n>/` plus `misc_files/` as needed.
-The patient directory name is a sanitized PatientID, not an anonymous identifier: surrounding whitespace and dots are dropped, every other
-character outside `A-Z a-z 0-9 . _ -`, a path separator included, becomes `_` (`SITE1/0001` is `SITE1_0001`), at most 64 characters are
-kept, a Windows reserved name gets a leading `_`, and an empty result is `UNKNOWN`. Versions up to 0.5.0 kept only the text after the last
-separator (`0001`): in an output root they organized, such a patient is organized again under the new name, so remove its old folder
-before building a manifest, or the patient is listed twice. A source folder containing multiple
-nonblank PatientIDs is refused. Files are copied, never moved, renamed, or deleted in the source tree.
+The patient directory name is built from the PatientID by the path-component rule shared with the other pipeline tools (version 2,
+`src/rt_dataprep/path_component.py`). It is not an anonymous identifier:
+
+- Spaces and NULs around the ID are dropped. Every other character outside `A-Z a-z 0-9 . _ -`, a path separator included, becomes `_`.
+  So does a leading `.` or `-` and a trailing `.`, and a Windows reserved name gets a leading `_`.
+- The name gets `-` and 8 hex digits of the ID's SHA-256 when any of those replacements was made, when the ID holds an uppercase letter,
+  when the name is longer than 64 characters (it is cut to 64, suffix included), or when it already ends like such a suffix.
+  `SITE1/0001` is `SITE1_0001-c62fdeb5`; `12345` stays `12345`.
+- An ID that cannot be named is refused, never filed under a default name: its `reason` in `organize_report.csv` is
+  `PATIENT_ID_EMPTY` (nothing is left of it) or `PATIENT_ID_INVALID` (it is not valid text), and the run goes on.
+- IDs that differ in more than surrounding spaces, even only in letter case or in a replaced character, are separate patients, with no
+  warning. If one person was entered under two spellings, reconcile them before organizing, or that person can end up in both train
+  and test.
+
+**Upgrading from 0.5.0 or earlier: use new output roots.** Most patient directory names change. Organize, convert and preprocess
+into new, empty roots, then build a new manifest and split. In an old root, even with `--overwrite`, a renamed patient would be
+listed twice, under the old and the new name, and could be in both train and test. See also
+[Manifests and patient splits](#manifests-and-patient-splits).
+
+A source folder containing multiple nonblank PatientIDs is refused. Files are copied, never moved, renamed, or deleted in the source
+tree.
 
 Zip archives in a source folder are read too, recognized by content rather than extension. Stored and deflate
 members are supported (bzip2 and lzma are not); encrypted members, a zip inside a zip, and tar/7z/gzip archives are not. Before anything is
@@ -158,10 +173,10 @@ export/
 ```
 
 With the flag, `organize` reads the header of every DICOM file under SRC (any folder depth, files directly in SRC included)
-in a first pass and groups the files by the **PatientID header**, not by folder. A group is organized as one patient, named by
-the sanitized PatientID exactly as above, into `<patient>/plan_<n>/` plus `misc_files/`. The key is the exact header text, so
-IDs that differ in case or inner spacing are separate patients, and two that sanitize to the same output name are handled as
-in plain mode (the later one is refused with `another folder of this run already maps to this output name (case-insensitive)`).
+in a first pass and groups the files by the **PatientID header**, not by folder. A group is organized as one patient, named from
+its PatientID exactly as above, into `<patient>/plan_<n>/` plus `misc_files/`. The key is the exact header text, so
+IDs that differ in case or inner spacing are separate patients, and two that give the same output name (they differ only in
+surrounding spaces) are handled as in plain mode (the later one is refused with `another folder of this run already maps to this output name (case-insensitive)`).
 Without the flag nothing changes: a patient folder holding more than one PatientID is still refused. Source files are never
 changed.
 
@@ -191,6 +206,7 @@ A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for
 | A series holds files with and without a PatientID (blank-ID files of the same series that are not already among the patient's files) | `a series holds files with and without a PatientID` |
 | A file changed between the first pass and the full read: it is now blank or holds another PatientID | `source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient` |
 | A header read in the first pass but unreadable on the full read (for example a damaged value late in the header) | `a header is unreadable on the full read; nothing kept for this patient` |
+| The PatientID cannot be made into a directory name; the row's `patient` cell is empty | `PATIENT_ID_EMPTY` or `PATIENT_ID_INVALID` |
 
 A file system error while reading or copying one patient's files is that patient's `file system error while reading or copying;
 nothing kept for this patient` row, as in plain mode. In grouped mode the `unreadable` column is 0 on every row: blank-ID
@@ -205,7 +221,7 @@ Representative converted output (optional files shown where applicable):
 converted/
   convert_report.csv
   convert_report_<UTC timestamp>.csv
-  SYNTHETIC_P001/
+  SYNTHETIC_P001-e1fde21a/
     plan_1/
       planning_ct.nii.gz
       dose.nii.gz
@@ -222,7 +238,7 @@ converted/
     study_2/
       series_PT_1.nii.gz
       series.json
-  SYNTHETIC_P002/
+  SYNTHETIC_P002-e9f00fc8/
     study_1/
       series_CT_1.nii.gz
       series.json
@@ -584,12 +600,12 @@ import json
 import pandas as pd
 
 cases = pd.read_json('/secure/converted/manifest.jsonl', lines=True, dtype=False)  # dtype=False keeps '00123' and dates as text
-series = json.load(open('/secure/converted/SYNTHETIC_P001/plan_1/series.json'))
+series = json.load(open('/secure/converted/SYNTHETIC_P001-e1fde21a/plan_1/series.json'))
 ```
 
 `dtype=False` stops pandas turning zero-padded patient IDs and dates into integers.
 
-An imaging `case_dir`, for example `SYNTHETIC_P001/study_1/series_MR_1`, is an ID, **not a directory path**. Resolve its image
+An imaging `case_dir`, for example `SYNTHETIC_P001-e1fde21a/study_1/series_MR_1`, is an ID, **not a directory path**. Resolve its image
 as `ROOT / patient / study_folder / image`. Plan image names come from the plan's `series.json`.
 
 `split` keeps every case of a patient in one split. It deterministically orders patients using a hash of seed and patient
@@ -599,13 +615,17 @@ must remain. Small cohorts can therefore need smaller fractions.
 
 `splits.json` contains `train`, `val`, and `test` maps of patient to case-ID lists, plus `case_id_hash` values. Repeating an
 identical split is accepted; an existing split with different content is refused. Cohort changes, including newly added
-imaging patients, can change assignments despite the same seed.
+imaging patients, can change assignments despite the same seed. So does regenerating data organized by 0.5.0 or earlier: the
+order comes from the patient directory names, which changed, so the same seed gives a different split.
 
 Check an external cohort for overlapping patient strings before writing a split:
 
 ```bash
 uv run rt-dataprep split /secure/converted --test-size 0.2 --val-size 0.2 --seed 42 --external /secure/external/manifest.jsonl
 ```
+
+The check compares patient directory names. Both manifests must come from data organized under the same naming rule: against one
+organized by 0.5.0 or earlier, a renamed patient is not found and there is no warning.
 
 This checks patient IDs, not cross-institution identity linkage or clinical stratification. Maintain consistent patient
 mapping and perform any required outcome/site/time stratification separately.

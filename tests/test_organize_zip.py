@@ -432,9 +432,10 @@ from pathlib import Path  # noqa: E402
 import numpy as np  # noqa: E402
 import pydicom  # noqa: E402
 import synthetic_dicom as sd  # noqa: E402
-from test_organize import LATE, PID, planning_study, snapshot  # noqa: E402
+from test_organize import LATE, NAME as OUT_NAME, PID, planning_study, snapshot  # noqa: E402
 
 from rt_dataprep.organize import organize  # noqa: E402
+from rt_dataprep.path_component import patient_folder_name  # noqa: E402
 
 SUMMARY_LINE = re.compile(r'organize: (\d+) patient folders, (\d+) organized, (\d+) plan folders, (\d+) misc files, (\d+) unreadable files, '
                           r'(\d+) zips, (\d+) zip members, (\d+) zips skipped; (\d+) replaced, (\d+) kept')
@@ -462,9 +463,9 @@ def leftovers(out):
     return sorted(p.name for p in out.iterdir() if p.name.startswith('.unzip-'))
 
 
-def plan_hashes(out, pid=PID):
+def plan_hashes(out, name=OUT_NAME):
     """{plan folder: sorted content hashes}: file names differ between loose and zipped sources, the bytes do not."""
-    return {d.name: sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in d.iterdir()) for d in sorted((out / pid).iterdir())}
+    return {d.name: sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in d.iterdir()) for d in sorted((out / name).iterdir())}
 
 
 def log_line(caplog, text):
@@ -480,7 +481,7 @@ def test_a_zipped_patient_organizes_like_the_loose_files_and_the_source_is_untou
     zip_up(src / 'zipped' / 'x')
     before = snapshot(src)
     organize(src, out)
-    assert not (out / PID / 'plan_2').exists()
+    assert not (out / OUT_NAME / 'plan_2').exists()
     organize(src / 'loose', tmp_path / 'ref')
     assert plan_hashes(out) == plan_hashes(tmp_path / 'ref') and list(plan_hashes(out)) == ['plan_1']
     assert snapshot(src) == before and leftovers(out) == []
@@ -503,7 +504,7 @@ def test_staged_files_join_the_loose_ones_and_keep_index_names(tree):
     planning_study(src / 'a')
     zip_up(src / 'a', only={'plan.dcm', 'struct.dcm'})
     organize(src, out)
-    names = {p.name for p in (out / PID / 'plan_1').iterdir()}
+    names = {p.name for p in (out / OUT_NAME / 'plan_1').iterdir()}
     assert len(names) == 6 and {'1', '2'} <= names and not names & {'plan.dcm', 'struct.dcm'}
 
 
@@ -594,10 +595,10 @@ def test_loose_files_plus_a_zip_with_the_rest_are_one_patient_and_a_duplicate_us
     with zipfile.ZipFile(folder / 'export.zip', 'a') as zf:
         zf.write(first, 'duplicate')  # the same instance, loose and zipped
     report = organize(src, out)
-    assert [(r.patient, r.outcome, r.plans, r.misc) for r in report.rows] == [(PID, org.OUTCOME_ORGANIZED, 1, 1)]
-    plan_names = {p.name for p in (out / PID / 'plan_1').iterdir()}
+    assert [(r.patient, r.outcome, r.plans, r.misc) for r in report.rows] == [(OUT_NAME, org.OUTCOME_ORGANIZED, 1, 1)]
+    plan_names = {p.name for p in (out / OUT_NAME / 'plan_1').iterdir()}
     assert len(plan_names) == 6 and first.name in plan_names
-    misc = list((out / PID / 'misc_files').iterdir())
+    misc = list((out / OUT_NAME / 'misc_files').iterdir())
     assert [p.read_bytes() for p in misc] == [first.read_bytes()]
     assert re.fullmatch(r'\d+(_\d+)?', misc[0].name) and misc[0].name != first.name  # a staged member's index name: the zipped copy, not the loose one
 
@@ -613,7 +614,7 @@ def test_a_zipped_patient_with_two_plans_on_one_ct_gives_both_folders_the_full_c
     zip_up(folder)
     organize(src, out)
     for plan in ('plan_1', 'plan_2'):
-        modalities = sorted(pydicom.dcmread(p, stop_before_pixels=True).Modality for p in (out / PID / plan).iterdir())
+        modalities = sorted(pydicom.dcmread(p, stop_before_pixels=True).Modality for p in (out / OUT_NAME / plan).iterdir())
         assert modalities.count('CT') == 3 and modalities.count('RTPLAN') == 1 and modalities.count('RTSTRUCT') == 1
     assert leftovers(out) == []
 
@@ -629,7 +630,7 @@ def test_a_zip_only_folder_over_a_cap_is_refused_with_a_fixed_reason_and_the_run
     with caplog.at_level(logging.DEBUG):
         report = organize(src, out)
     assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [
-        ('a', org.OUTCOME_REFUSED, org.REASON_ZIP_TOO_LARGE), ('SYNTHETIC_B', org.OUTCOME_ORGANIZED, '')]
+        ('a', org.OUTCOME_REFUSED, org.REASON_ZIP_TOO_LARGE), (patient_folder_name('SYNTHETIC_B'), org.OUTCOME_ORGANIZED, '')]
     assert leftovers(out) == [] and str(src) not in caplog.text
 
 
@@ -642,7 +643,7 @@ def test_a_zip_only_folder_with_an_unreadable_zip_is_refused_and_the_next_patien
     with caplog.at_level(logging.DEBUG):
         report = organize(src, out)
     assert [(r.patient, r.outcome, r.reason, r.unreadable) for r in report.rows] == [
-        ('a', org.OUTCOME_REFUSED, org.REASON_ZIP_UNREADABLE, 0), ('SYNTHETIC_B', org.OUTCOME_ORGANIZED, '', 0)]
+        ('a', org.OUTCOME_REFUSED, org.REASON_ZIP_UNREADABLE, 0), (patient_folder_name('SYNTHETIC_B'), org.OUTCOME_ORGANIZED, '', 0)]
     assert NAME not in caplog.text and str(src) not in caplog.text and leftovers(out) == []
 
 
@@ -702,7 +703,7 @@ def test_read_patient_removes_its_staging_when_the_output_exists(tree, parent):
     src, out = tree
     planning_study(src / 'a')
     zip_up(src / 'a')
-    (out / PID).mkdir(parents=True)
+    (out / OUT_NAME).mkdir(parents=True)
     result = org._read_patient(src / 'a', ('Acuity',), out, parent)
     assert result[1] is None and result[2] is None and result[7] is None
     assert list(parent.iterdir()) == []
@@ -818,7 +819,7 @@ def test_no_staging_is_left_after_a_keyboard_interrupt_during_extraction(tree, m
     monkeypatch.setattr(zipfile.ZipFile, 'open', interrupt)
     with pytest.raises(KeyboardInterrupt):
         organize(src, out, workers=1)
-    assert calls and leftovers(out) == [] and not (out / PID).exists()
+    assert calls and leftovers(out) == [] and not (out / OUT_NAME).exists()
 
 
 def keep_staging_parent(monkeypatch, out):
@@ -844,7 +845,7 @@ def test_a_read_delivered_after_the_abort_drops_its_staging_and_adds_no_row(tree
     with pytest.raises(org.OrganizeAborted):
         organize(src, out)
     (parent,) = out.glob('.unzip-*')
-    assert list(parent.iterdir()) == [] and not (out / PID).exists()
+    assert list(parent.iterdir()) == [] and not (out / OUT_NAME).exists()
     report = (out / org.REPORT_NAME).read_text()
     assert org.REASON_INTERNAL in report and PID not in report
 
@@ -862,7 +863,7 @@ def test_a_recover_oserror_drops_that_patients_staging(tree, monkeypatch):
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
     (parent,) = out.glob('.unzip-*')
-    assert list(parent.iterdir()) == [] and not (out / PID).exists()
+    assert list(parent.iterdir()) == [] and not (out / OUT_NAME).exists()
 
 
 def test_no_staging_is_left_after_a_two_process_run(tree):
@@ -915,7 +916,7 @@ def test_an_unreadable_staging_leftover_still_logs_the_warning_with_count_one_an
     with caplog.at_level(logging.WARNING):
         report = organize(src, out)
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [org.WARN_STAGING_LEFT % 1]
-    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] and PID in (out / org.REPORT_NAME).read_text()
+    assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] and OUT_NAME in (out / org.REPORT_NAME).read_text()
 
 
 def test_the_log_of_a_zipped_run_holds_no_member_name_or_path(tree, caplog):
@@ -1058,4 +1059,4 @@ def test_a_keyboard_interrupt_during_the_staging_cleanup_still_writes_the_report
     monkeypatch.setattr(shutil, 'rmtree', interrupt)
     with pytest.raises(KeyboardInterrupt):
         organize(src, out)
-    assert PID in (out / org.REPORT_NAME).read_text()  # #319
+    assert OUT_NAME in (out / org.REPORT_NAME).read_text()  # #319

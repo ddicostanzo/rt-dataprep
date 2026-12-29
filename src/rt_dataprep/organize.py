@@ -2,7 +2,7 @@
 Sort an export tree into <out>/<patient>/plan_<n>/, one folder per RTPLAN (spec: phase1.md, F1).
 
 Files are copied, never moved. Log lines and exception messages carry counts and the fixed REASON_ constants only, never a
-PatientID, folder name, date or path; organize_report.csv in the output root is the one place the sanitized id appears.
+PatientID, folder name, date or path; organize_report.csv in the output root is the one place the folder name (path_component) appears.
 """
 import functools
 import logging
@@ -21,6 +21,7 @@ from typing import NamedTuple
 
 from rt_dataprep import convert, dicom_io, pool
 from rt_dataprep.dicom_io import sanitize_path_component, write_report
+from rt_dataprep.path_component import PatientIdRefused, patient_folder_name
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +79,9 @@ class OrganizeAborted(Exception):
 
 @dataclass
 class PatientRow:
-    patient: str  # sanitized id; the sanitized source folder name when no single PatientID could be read
+    # patient_folder_name of the ID. A sanitized source folder name when no single ID could be read, or for a plain-mode refused ID or
+    # I/O or internal failure; '' for a grouped-mode refused ID
+    patient: str
     plans: int
     misc: int
     unreadable: int
@@ -256,7 +259,7 @@ def _drop(path):
 
 
 def _failure_row(folder, reason):
-    """The refusal row of a patient that never reached a name of its own: a Unit (grouped) is named from its sanitized PatientID, a folder from its name."""
+    """The refusal row of a patient that never reached a name of its own: a Unit (grouped) has its folder name, a folder is labeled from its name."""
     return PatientRow(folder.name if isinstance(folder, Unit) else sanitize_path_component(folder.name), 0, 0, 0, OUTCOME_REFUSED, reason)
 
 
@@ -279,7 +282,7 @@ def _worker(fn, folder, *args):
 
 def _read_patient(folder, exclude_models, skip_root, staging_parent):
     """
-    Task A, skip_root the out_root without --overwrite: (sanitized name, refusal, per-plan path lists
+    Task A, skip_root the out_root without --overwrite: (folder name ('' for a refused ID), refusal, per-plan path lists
     (None: the output exists, not grouped), misc paths, unreadable count, files walked, reading seconds, staging, zips,
     zip members, zips skipped). The refusal is None or (row, whether its status may be 'kept'); the parent decides that and
     the claim. Paths only, no datasets. A raise (OSError) adds none.
@@ -315,15 +318,23 @@ def _read_folder(exclude_models, skip_root, folder, started, loose, staged, walk
     unreadable = len(bad)
     reading = time.monotonic() - started
     # A file with a blank PatientID is the folder's but never placed in a plan: it is copied to misc_files (#12).
-    blank = [(path, ds) for path, ds in headers if not str(ds.get('PatientID', '')).strip()]
-    headers = [(path, ds) for path, ds in headers if str(ds.get('PatientID', '')).strip()]
-    ids = {str(ds.get('PatientID', '')) for _, ds in headers}
+    blank = [(path, ds) for path, ds in headers if not _patient_id(ds).strip()]
+    headers = [(path, ds) for path, ds in headers if _patient_id(ds).strip()]
+    ids = {_patient_id(ds) for _, ds in headers}
     if len(ids) != 1:  # never pick one of several ids: that would file one patient's data under another
         reason = REASON_MIXED_IDS if ids else REASON_NO_ID if blank else REASON_NO_DICOM
         name = sanitize_path_component(folder.name)
         return name, (PatientRow(name, 0, 0, unreadable, OUTCOME_REFUSED, reason), False), [], [], unreadable, walked, reading
-    name = sanitize_path_component(ids.pop())
+    try:
+        name = patient_folder_name(ids.pop())
+    except PatientIdRefused as refused:  # one row, the run goes on; the '' name is never joined or claimed (reads_kept False)
+        row = PatientRow(sanitize_path_component(folder.name), 0, 0, unreadable, OUTCOME_REFUSED, refused.code)
+        return '', (row, False), [], [], unreadable, walked, reading
     return _plan_patient(name, headers, {_pair(ds) for _, ds in blank}, [path for path, _ in blank] + bad, exclude_models, skip_root, unreadable, walked, reading)
+
+
+def _patient_id(ds):
+    return dicom_io.patient_id_text(ds.get('PatientID'))
 
 
 def _pair(ds):
@@ -355,10 +366,13 @@ def _read_unit(unit, exclude_models, skip_root, _staging_parent, blank_series):
     """
     Grouped task A: _read_patient's result for one Unit, read from the unit's own paths only (no walk, no zip staging: staging None, zips 0).
     Every file is read in full (D9, D10); `blank_series` is the first pass's blank-ID (SOPInstanceUID, SeriesInstanceUID) set (D8). The unit's
-    sanitized PatientID names every row. Refused, the run going on: a file that is blank or holds another PatientID than the first pass saw,
-    compared as the exact str(ds.get('PatientID', '')) (REASON_SOURCE_CHANGED, D9); else a file that no longer reads in full (REASON_FULL_READ_FAILED, D10).
+    folder name is every row's name. Refused, the run going on: a unit whose ID has no folder name (its contract code, before any read); else a
+    file that is blank or holds another PatientID than the first pass saw, compared as the exact PatientID text (REASON_SOURCE_CHANGED, D9);
+    else a file that no longer reads in full (REASON_FULL_READ_FAILED, D10).
     An OSError from open or the preamble read (dicom_io.HeaderIOError) propagates: _worker makes it the patient's REASON_IO_ERROR row.
     """
+    if unit.refusal:  # so the contract's code wins over any reason a read could give
+        return '', (PatientRow('', 0, 0, 0, OUTCOME_REFUSED, unit.refusal), False), [], [], 0, len(unit.paths), 0.0, None, 0, 0, 0
     started = time.monotonic()
     headers, changed, unreadable = [], False, False
     for path in unit.paths:
@@ -369,7 +383,7 @@ def _read_unit(unit, exclude_models, skip_root, _staging_parent, blank_series):
         except OSError:  # OSError(REASON_UNREADABLE): pydicom-origin, not an I/O error
             unreadable = True
             continue
-        if str(ds.get('PatientID', '')) != unit.patient_id:  # the exact id, never the sanitized name
+        if _patient_id(ds) != unit.patient_id:  # the exact id, never the folder name
             changed = True
         headers.append((path, ds))
     reading, walked = time.monotonic() - started, len(unit.paths)
@@ -471,8 +485,9 @@ def _has_preamble(path):
 class Unit(NamedTuple):
     """One patient of a grouped run: every DICOM file under SRC whose header holds this exact PatientID."""
     patient_id: str  # the exact header string: in memory only, never in a log line or an exception
-    name: str  # sanitize_path_component(patient_id)
+    name: str  # patient_folder_name(patient_id); '' when it is refused
     paths: list  # sorted
+    refusal: str = ''  # PatientIdRefused.code
 
 
 class FirstPass(NamedTuple):
@@ -529,10 +544,17 @@ def _first_pass(src_root, workers):
         raise OrganizeAborted(REASON_INTERNAL)
     if failures:
         raise ValueError(REASON_FIRST_PASS_IO)
-    units = [Unit(patient_id, sanitize_path_component(patient_id), sorted(by_id[patient_id])) for patient_id in sorted(by_id)]
+    units = [_unit(patient_id, sorted(by_id[patient_id])) for patient_id in sorted(by_id)]
     log.info('organize: first pass: %d files, %d patients, %d blank ID, %d unreadable, %d zips skipped, workers %d',
              len(paths), len(units), blank, unreadable, zips, count)  # counts only
     return FirstPass(units, frozenset(pairs), blank, unreadable, zips, len(paths))
+
+
+def _unit(patient_id, paths):
+    try:
+        return Unit(patient_id, patient_folder_name(patient_id), paths)
+    except PatientIdRefused as refused:
+        return Unit(patient_id, '', paths, refused.code)
 
 
 def _read_batch(_label, paths):

@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Vendor path_component v2 and its vectors, with a conformance test",
+      "depends_on": [],
+      "files": [
+        ".gitattributes",
+        "src/rt_dataprep/path_component.py",
+        "tests/vectors/path_component.json",
+        "tests/test_path_component.py"
+      ],
+      "file_ops": {
+        ".gitattributes": "create",
+        "src/rt_dataprep/path_component.py": "create",
+        "tests/vectors/path_component.json": "create",
+        "tests/test_path_component.py": "create"
+      },
+      "test_approach": "RED: the conformance test fails on the missing module. GREEN: write both files from `git show bb201e7:<path>` in rt-warehouse, never retyped.",
+      "criteria": [
+        "src/rt_dataprep/path_component.py has SHA-256 72beb3914bac4dd7c37fa15d0a65a8450361f996d3d6e0d88d22299707c82fac and tests/vectors/path_component.json has 107e55128f43c4a1ff1563c426717c661c2c372cdfbccdeb246cbb87d373afe5; the test pins both and records source commit bb201e7",
+        ".gitattributes holds exactly two rules, marking those two paths -text, and a fresh checkout with core.autocrlf=true keeps both hashes",
+        "The test runs all 73 vectors with exact matches of folder name or refusal code, checks that 73 ran, checks PATH_COMPONENT_VERSION equals path_component_version, and refuses duplicate JSON keys",
+        "A failing vector is reported by its case name only, never by its input",
+        "ruff passes with the vendored file unedited; if a rule fires on it, use a per-file ignore for that file and rule only"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "dicom_io: one helper turns a PatientID value into text",
+      "depends_on": [],
+      "files": [
+        "src/rt_dataprep/dicom_io.py",
+        "tests/test_dicom_io.py"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/dicom_io.py": "modify",
+        "tests/test_dicom_io.py": "modify"
+      },
+      "test_approach": "Unit tests on the helper plus synthetic files rewritten with VR LO holding a backslash and VR OB, read through read_header_ids.",
+      "criteria": [
+        "The helper returns an empty string for None, the parts joined with a backslash for a MultiValue, bytes decoded as ASCII with surrogateescape, and str(value) otherwise",
+        "_ids_from uses the helper; HeaderIds.patient_id is still None for a missing, empty or whitespace-only PatientID, tabs included, and otherwise the exact text, untrimmed",
+        "The helper runs on values already converted inside the pydicom quiet block, and nothing is logged or warned (vault: pydicom-validates-lazily-on-first-tag-access)",
+        "sanitize_path_component is unchanged in behavior; its docstring says it makes a report label from a source folder name and not a patient folder"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "organize: name patient folders with patient_folder_name and refuse per patient",
+      "depends_on": [
+        "task-01",
+        "task-02"
+      ],
+      "files": [
+        "src/rt_dataprep/organize.py",
+        "tests/mim_layout.py",
+        "tests/test_organize.py",
+        "tests/test_organize_group.py",
+        "tests/test_organize_zip.py",
+        "tests/test_cli.py",
+        "tests/test_dicom_io.py",
+        "src/rt_dataprep/convert.py",
+        "tests/test_convert.py",
+        "tests/test_series.py",
+        "tests/pool_workers.py",
+        "docs/plans/path-component-v2/findings.md"
+      ],
+      "file_ops": {
+        "src/rt_dataprep/organize.py": "modify",
+        "tests/mim_layout.py": "modify",
+        "tests/test_organize.py": "modify",
+        "tests/test_organize_group.py": "modify",
+        "tests/test_organize_zip.py": "modify",
+        "tests/test_cli.py": "modify",
+        "tests/test_dicom_io.py": "modify",
+        "src/rt_dataprep/convert.py": "modify",
+        "tests/test_convert.py": "modify",
+        "tests/test_series.py": "modify",
+        "tests/pool_workers.py": "modify",
+        "docs/plans/path-component-v2/findings.md": "modify"
+      },
+      "test_approach": "RED first with new tests for the criteria below, then the code, then the existing expectations: a prototype showed 94 existing cases affected (84 failures, 10 setup errors) in test_organize, test_organize_group, test_organize_zip, test_cli and test_dicom_io, which is not the full set: the organize-then-convert tests in test_convert.py and test_series.py and FAIL_UNIT in pool_workers.py also hold old names. Run every test file that calls organize, and test_examples.py. Run at most two pytest processes at once: eight exhausted memory on this machine.",
+      "criteria": [
+        "In plain and grouped mode the output folder and the patient cell equal patient_folder_name(id); at least one test per mode pins a literal expected name",
+        "Every PatientID read in organize.py (blank tests, the set of IDs in _read_folder, the comparison in _read_unit, both naming sites) goes through the task-02 helper",
+        "A file with PatientID text A\\B gives the folder of that text in both modes; a bytes ID of plain ASCII gives the folder of that text; a None PatientID is blank and never the text None",
+        "PatientIdRefused is caught where the name is made in both modes and gives one refused row whose reason is exactly its code; no folder of any name is made and later patients are organized, with workers 1 and 2",
+        "The refused row has the source folder label in plain mode and an empty patient cell in grouped mode; in grouped mode the unit is refused before any full read of its files; plan and misc counts are 0, and unreadable is the real count of the folder in plain mode (as for REASON_MIXED_IDS) and 0 in grouped mode",
+        "An empty name never reaches a path join, the claim set or the replaced/kept count; with overwrite=True a refused ID is not counted as kept in either mode, also when a folder with the source label exists in the output root",
+        "Both refusal codes are tested with real files: non-ASCII OB bytes give PATIENT_ID_INVALID and NUL-only OB bytes give PATIENT_ID_EMPTY",
+        "A TypeError from the contract is not turned into a patient refusal",
+        "Grouped IDs that differ only in case, or only in a replaced character, give two organized folders; IDs that differ only in leading spaces still give one folder and a REASON_NAME_CLAIMED row",
+        "The case-insensitive claim check keeps a test through a stubbed name function, and the outside-root test patches org.patient_folder_name and still raises REASON_OUTSIDE_ROOT with an empty report",
+        "Failure rows and refusals named from a source folder are unchanged",
+        "No log record or exception text holds an ID, folder name or path in the new refusal runs",
+        "No existing test is deleted, skipped or loosened: exact-name assertions stay exact, and collision tests state their precondition with patient_folder_name; findings.md lists each test whose outcome, not just its name, changed. The only reversed outcome is test_two_ids_differing_only_by_case_produce_one_folder_and_one_name_claimed_row; the other collision tests in test_organize_group.py (near lines 824, 1055 and 1185) switch to IDs that differ only in leading spaces and keep their claim assertions",
+        "convert.py's blank-PatientID tests use the task-02 helper: a misc_files series whose PatientID is a zero-length OB element or OB bytes of spaces is never placed in a plan or study folder, tested beside test_a_blank_patient_id_series_in_misc_files_is_never_placed and in one organize-then-convert run",
+        "The injected failure keyed on FAIL_UNIT in tests/pool_workers.py still fires: its test asserts the failure row, not only a finished run. The copy failure in test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every_refusal_and_stop is keyed on patient_folder_name(ext_pid), and the out_copy run asserts its own REASON_IO_ERROR row",
+        "Tests that pass without edits are checked too: in every test file that runs organize, each output-root path built from a PatientID (planted <name>, .<name>.old and .<name>.partial folders, and every 'does not exist' assertion) uses the exact new name. At be0313d this includes test_organize.py 336, 487, 680, 886-889 and 1105, test_organize_zip.py 821, 847 and 865, and test_organize_group.py 780"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "README: the new names, refusals and regeneration",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "README.md"
+      ],
+      "file_ops": {
+        "README.md": "modify"
+      },
+      "test_approach": "Review against the spec section \"Effect on existing outputs\"; run examples/synthetic_workflow.py in a fresh folder and compare the example trees with its output.",
+      "criteria": [
+        "The organize section states the rule, when a hash suffix is added, and both refusal codes; UNKNOWN and the 0.5.0 \"remove its old folder\" advice are gone",
+        "It says to regenerate into new, empty organized, converted and preprocessed roots and then make a new manifest and split, and why: an old root would list a patient twice",
+        "The split section says the same seed gives a different assignment after regeneration, and that --external misses renamed patients unless both roots use the same rule",
+        "It says IDs that differ only in case or a replaced character are now separate patients with no warning",
+        "The grouped-mode collision text and refusal table are updated. Every output path or tree that shows a patient folder (the converted tree, the series.json snippet, the case_dir example) uses the real name; source-tree examples are unchanged"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01",
+      "task-02"
+    ],
+    [
+      "task-03"
+    ],
+    [
+      "task-04"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-29",
+    "spec": "docs/specs/2026-12-29-path-component-v2.md",
+    "profile": "project-profile.yml",
+    "auto_merge": "APPROVED by the owner on 2026-12-29: push, PR, deferred-findings issue, merge to main once review and CI pass"
+  }
+}

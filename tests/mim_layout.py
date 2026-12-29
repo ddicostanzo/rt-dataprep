@@ -16,7 +16,7 @@ import pydicom
 import synthetic_dicom as sd
 from pydicom.uid import generate_uid
 
-from rt_dataprep.dicom_io import sanitize_path_component
+from rt_dataprep.path_component import patient_folder_name
 
 PATIENT_A, PATIENT_B = 'SYNTHETIC_MIM_A', 'SYNTHETIC_MIM_B'
 PATIENT_ZIPPED, PATIENT_HIDDEN = 'SYNTHETIC_MIM_ZIPPED', 'SYNTHETIC_MIM_HIDDEN'
@@ -50,8 +50,8 @@ class MimLayout:
     series: dict = field(default_factory=dict)  # name -> SeriesInstanceUID of the series built here
 
     def units(self):
-        """The first pass's expected units: (exact id, sanitized name, sorted paths), ordered by the exact id."""
-        return [(pid, sanitize_path_component(pid), sorted(paths)) for pid, paths in sorted(self.files.items())]
+        """The first pass's expected units: (exact id, folder name, sorted paths), ordered by the exact id."""
+        return [(pid, patient_folder_name(pid), sorted(paths)) for pid, paths in sorted(self.files.items())]
 
     def every_name(self):
         """Every id, folder name and file name of the tree: none may reach a log line or an exception message."""

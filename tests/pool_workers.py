@@ -73,7 +73,7 @@ def log_info(value):
 
 
 def _name(folder):
-    """The patient's name: a folder's name, or a grouped run's unit (organize.Unit) name, its sanitized PatientID."""
+    """The patient's name: a folder's name, or a grouped run's unit (organize.Unit) name, its patient folder name."""
     return getattr(folder, 'name', None) or Path(folder).name
 
 
@@ -153,12 +153,13 @@ def organize_read_b_fails(folder, *args, **kwargs):
     return organize_read(folder)
 
 
-FAIL_UNIT = 'SYNTHETIC_MIM_B'  # the grouped run's unit (sanitized PatientID) that organize_read_unit_b_fails fails on
+FAIL_UNIT = 'SYNTHETIC_MIM_B'  # the PatientID of the grouped run's unit that organize_read_unit_b_fails fails on
 
 
 def organize_read_unit_b_fails(unit, *args, **kwargs):
-    """Grouped task A seam: the unit named FAIL_UNIT raises OSError (a failure row named from the unit, the run goes on); any other reads normally."""
-    if unit.name == FAIL_UNIT:
+    """Grouped task A seam: the unit of FAIL_UNIT raises OSError (a failure row named from the unit, the run goes on); any other reads normally."""
+    from rt_dataprep.path_component import patient_folder_name  # here, not above: a slower first task lets test_pool's workers finish out of order
+    if unit.name == patient_folder_name(FAIL_UNIT):
         raise OSError('SYNTHETIC_unreadable')
     return organize_read(unit)
 

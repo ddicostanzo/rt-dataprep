@@ -1,0 +1,2 @@
+src/rt_dataprep/path_component.py -text
+tests/vectors/path_component.json -text
