@@ -5,8 +5,6 @@ import signal
 import time
 from pathlib import Path
 
-from rt_dataprep.path_component import patient_folder_name
-
 MARKER = 'original'  # a test patches this in the parent; a spawned worker re-imports the module and sees the original
 RAISE_NAME = 'boom'  # the patient folder name the per-stage raisers below fail on
 SECRET = 'SYNTHETIC_secret_message'  # what a raising worker puts in its exception: it must never appear anywhere
@@ -155,12 +153,13 @@ def organize_read_b_fails(folder, *args, **kwargs):
     return organize_read(folder)
 
 
-FAIL_UNIT = patient_folder_name('SYNTHETIC_MIM_B')  # the grouped run's unit (folder name) that organize_read_unit_b_fails fails on
+FAIL_UNIT = 'SYNTHETIC_MIM_B'  # the PatientID of the grouped run's unit that organize_read_unit_b_fails fails on
 
 
 def organize_read_unit_b_fails(unit, *args, **kwargs):
-    """Grouped task A seam: the unit named FAIL_UNIT raises OSError (a failure row named from the unit, the run goes on); any other reads normally."""
-    if unit.name == FAIL_UNIT:
+    """Grouped task A seam: the unit of FAIL_UNIT raises OSError (a failure row named from the unit, the run goes on); any other reads normally."""
+    from rt_dataprep.path_component import patient_folder_name  # here, not above: a slower first task lets test_pool's workers finish out of order
+    if unit.name == patient_folder_name(FAIL_UNIT):
         raise OSError('SYNTHETIC_unreadable')
     return organize_read(unit)
 
