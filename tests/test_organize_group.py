@@ -17,8 +17,10 @@ from pydicom.uid import generate_uid
 
 from rt_dataprep import dicom_io, pool
 from rt_dataprep import organize as org
+from rt_dataprep.path_component import patient_folder_name
 
 LEAK = 'SYNTHETIC_secret_message'  # what an injected error carries: it must never reach a log line or an exception
+A, B = patient_folder_name(ml.PATIENT_A), patient_folder_name(ml.PATIENT_B)  # the layout's output folders
 
 
 def first_pass(root, workers=1):
@@ -72,14 +74,14 @@ def test_units_are_ordered_by_the_exact_id_and_keep_its_case(tmp_path):
         ml.write_instance(root / 'month' / pid, pid, series, study)
     result = first_pass(root)
     assert [u.patient_id for u in result.units] == sorted(ids) == ['SYNTHETIC_Case', 'SYNTHETIC_Zed', 'SYNTHETIC_apple', 'SYNTHETIC_case']  # not casefolded
-    assert [u.name for u in result.units] == sorted(ids)
+    assert [u.name for u in result.units] == [patient_folder_name(pid) for pid in sorted(ids)]
 
 
-def test_a_unit_name_is_the_sanitized_id_and_the_id_itself_is_not(tmp_path):
+def test_a_unit_name_is_the_folder_name_and_the_id_itself_is_not(tmp_path):
     root = tmp_path / 'src'
     ml.write_instance(root, 'SYNTHETIC_a b/c', generate_uid(), generate_uid())
     (unit,) = first_pass(root).units
-    assert (unit.patient_id, unit.name) == ('SYNTHETIC_a b/c', 'SYNTHETIC_a_b_c')
+    assert (unit.patient_id, unit.name, unit.refusal) == ('SYNTHETIC_a b/c', 'SYNTHETIC_a_b_c-f30c87ee', '')
 
 
 def test_a_unit_paths_are_sorted(tmp_path):
@@ -549,10 +551,10 @@ def test_a_grouped_run_organizes_every_patient_from_the_mixed_tree(tmp_path):
     layout = ml.build_mim_layout(tmp_path / 'src', root_level=True)
     report = grouped(layout.root, tmp_path / 'out')
     a, b = layout.files[ml.PATIENT_A], layout.files[ml.PATIENT_B]
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, len(a), 0, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
-    assert under(tmp_path / 'out' / ml.PATIENT_A) == sorted(p.name for p in a)
-    assert under(tmp_path / 'out' / ml.PATIENT_B) == sorted(p.name for p in b)  # the file directly in SRC included
-    assert out_listing(tmp_path / 'out') == [ml.PATIENT_A, ml.PATIENT_B]
+    assert row_tuples(report) == [(A, 0, len(a), 0, org.OUTCOME_ORGANIZED, ''), (B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
+    assert under(tmp_path / 'out' / A) == sorted(p.name for p in a)
+    assert under(tmp_path / 'out' / B) == sorted(p.name for p in b)  # the file directly in SRC included
+    assert out_listing(tmp_path / 'out') == [A, B]
 
 
 def report_rows(out):
@@ -581,9 +583,9 @@ def test_a_grouped_run_equals_plain_organize_on_the_presorted_tree(tmp_path, wor
     assert report_rows(tmp_path / 'out_grouped') == report_rows(tmp_path / 'out_plain') and len(report_rows(tmp_path / 'out_plain')) == 2  # the report files, as sets
     grouped_sets, plain_sets = sop_sets(tmp_path / 'out_grouped'), sop_sets(tmp_path / 'out_plain')
     assert grouped_sets == plain_sets  # the same file set (by SOPInstanceUID) in every plan_<n>/ and misc_files/
-    assert set(grouped_sets) == {f'{ml.PATIENT_A}/plan_1', f'{ml.PATIENT_A}/plan_2', f'{ml.PATIENT_B}/misc_files'}
+    assert set(grouped_sets) == {f'{A}/plan_1', f'{A}/plan_2', f'{B}/misc_files'}
     assert placed(tmp_path / 'out_grouped') == placed(tmp_path / 'out_plain')
-    assert out_listing(tmp_path / 'out_grouped') == out_listing(tmp_path / 'out_plain') == [ml.PATIENT_A, ml.PATIENT_B]  # nothing else is left in OUT
+    assert out_listing(tmp_path / 'out_grouped') == out_listing(tmp_path / 'out_plain') == [A, B]  # nothing else is left in OUT
 
 
 def test_a_root_level_file_is_organized_under_its_patient_and_still_equals_plain_organize(tmp_path):
@@ -595,10 +597,10 @@ def test_a_root_level_file_is_organized_under_its_patient_and_still_equals_plain
     presort(tmp_path / 'src', tmp_path / 'sorted')
     one = grouped(tmp_path / 'src', tmp_path / 'out_grouped')
     plain = org.organize(tmp_path / 'sorted', tmp_path / 'out_plain')
-    assert [(r.patient, r.outcome) for r in one.rows] == [(ml.PATIENT_A, org.OUTCOME_ORGANIZED), (ml.PATIENT_B, org.OUTCOME_ORGANIZED)]
-    held = {sop for sop in sop_sets(tmp_path / 'out_grouped')[f'{ml.PATIENT_B}/misc_files']}
+    assert [(r.patient, r.outcome) for r in one.rows] == [(A, org.OUTCOME_ORGANIZED), (B, org.OUTCOME_ORGANIZED)]
+    held = {sop for sop in sop_sets(tmp_path / 'out_grouped')[f'{B}/misc_files']}
     assert root_sops <= held  # each root-level file sits under its own patient
-    assert not root_sops & {sop for folder, sop in placed(tmp_path / 'out_grouped') if folder.startswith(ml.PATIENT_A)}
+    assert not root_sops & {sop for folder, sop in placed(tmp_path / 'out_grouped') if folder.startswith(A)}
     assert set(row_tuples(one)) == set(row_tuples(plain)) and sop_sets(tmp_path / 'out_grouped') == sop_sets(tmp_path / 'out_plain')
 
 
@@ -639,25 +641,25 @@ def test_without_overwrite_an_existing_folder_is_skipped_and_with_overwrite_it_i
     out = tmp_path / 'out'
     grouped(tmp_path / 'src', out, workers=workers)
     first = output_of(out)
-    stray = [out / ml.PATIENT_A / 'stray_note', out / ml.PATIENT_B / 'misc_files' / 'stray_note']  # a stray file shows whether a folder was left alone or replaced
+    stray = [out / A / 'stray_note', out / B / 'misc_files' / 'stray_note']  # a stray file shows whether a folder was left alone or replaced
     for path in stray:
         path.write_text('left by a person')
     marked = output_of(out)
     assert marked != first
     caplog.set_level(logging.INFO)
     again = grouped(tmp_path / 'src', out, workers=workers)
-    assert [(r.patient, r.outcome, r.reason) for r in again.rows] == [(ml.PATIENT_A, org.OUTCOME_SKIPPED, org.REASON_EXISTS), (ml.PATIENT_B, org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
+    assert [(r.patient, r.outcome, r.reason) for r in again.rows] == [(A, org.OUTCOME_SKIPPED, org.REASON_EXISTS), (B, org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
     assert output_of(out)[0] == marked[0] and all(path.exists() for path in stray)  # skipped: not a byte touched
-    assert report_rows(out) == {(ml.PATIENT_A, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS), (ml.PATIENT_B, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS)}
+    assert report_rows(out) == {(A, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS), (B, '0', '0', '0', org.OUTCOME_SKIPPED, org.REASON_EXISTS)}
     caplog.clear()
     replaced = grouped(tmp_path / 'src', out, workers=workers, overwrite=True)
-    assert [(r.patient, r.outcome, r.reason) for r in replaced.rows] == [(ml.PATIENT_A, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, org.OUTCOME_ORGANIZED, '')]
+    assert [(r.patient, r.outcome, r.reason) for r in replaced.rows] == [(A, org.OUTCOME_ORGANIZED, ''), (B, org.OUTCOME_ORGANIZED, '')]
     assert not stray[0].exists()  # patient A has plans: its old folder is replaced
     assert stray[1].exists()  # patient B is imaging-only: with no plan to publish the old folder is kept (as plain organize does), hence '1 replaced, 1 kept'
     stray[1].unlink()
     assert output_of(out) == first  # the replaced folder equals the first run's, and nothing else changed
     assert summary_lines(caplog)[0].endswith('; 1 replaced, 1 kept')
-    assert out_listing(out) == [ml.PATIENT_A, ml.PATIENT_B]  # no .old or .partial left behind
+    assert out_listing(out) == [A, B]  # no .old or .partial left behind
 
 
 def test_the_source_tree_is_unchanged_after_a_grouped_run(tmp_path):
@@ -706,11 +708,11 @@ def test_blank_zip_and_hidden_files_put_nothing_under_out_and_are_counted(tmp_pa
     out = tmp_path / 'out'
     never = {p.name for p in [*layout.blank_files, *layout.zips, *layout.hidden_files]}
     assert never.isdisjoint(under(out))  # no blank-ID, zipped or hidden file is copied
-    assert ml.PATIENT_ZIPPED not in out_listing(out) and ml.PATIENT_HIDDEN not in out_listing(out)
+    assert patient_folder_name(ml.PATIENT_ZIPPED) not in out_listing(out) and patient_folder_name(ml.PATIENT_HIDDEN) not in out_listing(out)
     b = layout.files[ml.PATIENT_B]
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES),
-                                  (ml.PATIENT_B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
-    assert under(out / ml.PATIENT_B) == sorted(p.name for p in b)  # the root-level file is B's
+    assert row_tuples(report) == [(A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES),
+                                  (B, 0, len(b), 0, org.OUTCOME_ORGANIZED, '')]
+    assert under(out / B) == sorted(p.name for p in b)  # the root-level file is B's
     lines = [r.getMessage() for r in caplog.records]
     assert f'organize: first pass: {layout.walked} files, 2 patients, 3 blank ID, 0 unreadable, 1 zips skipped, workers 1' in lines
     no_names_in_logs(caplog, layout)
@@ -775,9 +777,9 @@ def test_plain_mode_logs_no_first_pass_line(tmp_path, caplog):
 def test_a_series_with_blank_id_slices_refuses_its_patient_and_names_the_row_from_the_id(tmp_path):
     layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True)
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES)
-    assert row_tuples(report)[1][0] == ml.PATIENT_B and report.rows[1].outcome == org.OUTCOME_ORGANIZED  # the run goes on
-    assert not (tmp_path / 'out' / ml.PATIENT_A).exists()
+    assert row_tuples(report)[0] == (A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES)
+    assert row_tuples(report)[1][0] == B and report.rows[1].outcome == org.OUTCOME_ORGANIZED  # the run goes on
+    assert not (tmp_path / 'out' / A).exists()
 
 
 def test_a_blank_id_slice_already_present_with_an_id_takes_nothing_away(tmp_path):
@@ -787,7 +789,7 @@ def test_a_blank_id_slice_already_present_with_an_id_takes_nothing_away(tmp_path
                       tags={'PatientID': None})  # the same slice again, without its PatientID
     report = grouped(layout.root, tmp_path / 'out')
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 2
-    assert original.SOPInstanceUID in under(tmp_path / 'out' / ml.PATIENT_A)
+    assert original.SOPInstanceUID in under(tmp_path / 'out' / A)
 
 
 def test_blank_id_files_of_a_series_the_patient_does_not_hold_do_not_refuse_it(tmp_path):
@@ -810,9 +812,9 @@ def test_a_file_changed_between_the_reads_refuses_its_patient_and_the_run_goes_o
     after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(victim, PatientID=new_id))
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
-                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
-    assert out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    assert row_tuples(report) == [(A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
+                                  (B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert out_listing(tmp_path / 'out') == [B]
     no_names_in_logs(caplog, layout)
 
 
@@ -822,15 +824,16 @@ def test_the_changed_reason_is_a_fixed_text_apart_from_the_other_refusals():
 
 
 def test_two_ids_that_sanitize_alike_with_one_file_switched_between_them_refuse_with_the_changed_reason(tmp_path, monkeypatch):
-    spaced, underscored = 'SYNTHETIC_X Y', 'SYNTHETIC_X_Y'  # both sanitize to SYNTHETIC_X_Y
-    assert org.sanitize_path_component(spaced) == org.sanitize_path_component(underscored)
+    spaced, underscored = ' SYNTHETIC_X_Y', 'SYNTHETIC_X_Y'  # they differ only in padding: one folder name
+    name = patient_folder_name(underscored)
+    assert patient_folder_name(spaced) == name
     root, study = tmp_path / 'src', generate_uid()
     spaced_files = [ml.write_instance(root / 'm' / 's', spaced, generate_uid(), study)[0] for _ in range(2)]
     ml.write_instance(root / 'm' / 's', underscored, generate_uid(), study)
-    after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(spaced_files[0], PatientID=underscored))  # the sanitized names stay equal
+    after_first_pass(monkeypatch, lambda _: ml.rewrite_instance(spaced_files[0], PatientID=underscored))  # the folder names stay equal
     report = grouped(root, tmp_path / 'out')
-    assert row_tuples(report) == [('SYNTHETIC_X_Y', 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
-                                  ('SYNTHETIC_X_Y', 0, 1, 0, org.OUTCOME_ORGANIZED, '')]
+    assert row_tuples(report) == [(name, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_SOURCE_CHANGED),
+                                  (name, 0, 1, 0, org.OUTCOME_ORGANIZED, '')]
 
 
 def test_trailing_padding_is_stripped_by_pydicom_so_it_is_not_a_change(tmp_path, monkeypatch):
@@ -863,11 +866,11 @@ def test_a_header_that_fails_only_on_the_full_read_refuses_its_patient_with_its_
     layout, path = late_failure_layout(tmp_path)
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED),
-                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert row_tuples(report) == [(A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED),
+                                  (B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
     assert org.REASON_FULL_READ_FAILED != org.REASON_SOURCE_CHANGED
     assert 'first pass: ' in '\n'.join(r.getMessage() for r in caplog.records) and ', 0 unreadable,' in '\n'.join(r.getMessage() for r in caplog.records)
-    assert out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    assert out_listing(tmp_path / 'out') == [B]
     no_names_in_logs(caplog, layout)
 
 
@@ -876,7 +879,7 @@ def test_a_file_that_no_longer_reads_as_dicom_refuses_with_the_full_read_reason(
     victim = layout.files[ml.PATIENT_A][0]
     after_first_pass(monkeypatch, lambda _: victim.write_bytes(b'free text, no preamble'))
     report = grouped(layout.root, tmp_path / 'out')
-    assert (report.rows[0].patient, report.rows[0].outcome, report.rows[0].reason) == (ml.PATIENT_A, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED)
+    assert (report.rows[0].patient, report.rows[0].outcome, report.rows[0].reason) == (A, org.OUTCOME_REFUSED, org.REASON_FULL_READ_FAILED)
     assert report.rows[1].outcome == org.OUTCOME_ORGANIZED
 
 
@@ -939,9 +942,9 @@ def test_an_oserror_at_open_or_preamble_read_in_task_a_is_that_patients_io_row_n
     after_first_pass(monkeypatch, lambda _: monkeypatch.setattr(dicom_io, 'open', injected, raising=False))  # the first pass read it fine
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR),
-                                  (ml.PATIENT_B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
-    assert org.REASON_IO_ERROR != org.REASON_FULL_READ_FAILED and out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    assert row_tuples(report) == [(A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR),
+                                  (B, 0, len(layout.files[ml.PATIENT_B]), 0, org.OUTCOME_ORGANIZED, '')]
+    assert org.REASON_IO_ERROR != org.REASON_FULL_READ_FAILED and out_listing(tmp_path / 'out') == [B]
     no_names_in_logs(caplog, layout)
 
 
@@ -950,14 +953,14 @@ def test_an_oserror_copying_in_task_b_is_that_patients_io_row_named_from_the_id(
     real = org._copy_all
 
     def copy_all(paths, folder, staging=None):
-        if ml.PATIENT_A in folder.parent.name:  # the partial folder of patient A (named .<name>.partial)
+        if A in folder.parent.name:  # the partial folder of patient A (named .<name>.partial)
             raise PermissionError(13, LEAK)
         return real(paths, folder, staging)
     monkeypatch.setattr(org, '_copy_all', copy_all)
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)
-    assert report.rows[1].outcome == org.OUTCOME_ORGANIZED and out_listing(tmp_path / 'out') == [ml.PATIENT_B]
+    assert row_tuples(report)[0] == (A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)
+    assert report.rows[1].outcome == org.OUTCOME_ORGANIZED and out_listing(tmp_path / 'out') == [B]
     no_names_in_logs(caplog, layout)
 
 
@@ -965,7 +968,7 @@ def test_a_blank_sop_instance_uid_still_refuses_with_no_sop_uid(tmp_path):
     layout = ml.build_mim_layout(tmp_path / 'src')
     ml.write_instance(layout.root / 'nosop', ml.PATIENT_A, generate_uid(), generate_uid(), tags={'SOPInstanceUID': ''})
     report = grouped(layout.root, tmp_path / 'out')
-    assert row_tuples(report)[0] == (ml.PATIENT_A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID)
+    assert row_tuples(report)[0] == (A, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID)
     assert report.rows[1].outcome == org.OUTCOME_ORGANIZED
 
 
@@ -1020,21 +1023,23 @@ def test_the_per_patient_seams_take_a_unit(tmp_path, workers, caplog):
     layout = ml.build_mim_layout(tmp_path / 'src')
     caplog.set_level(logging.DEBUG)
     report = grouped(layout.root, tmp_path / 'out', workers=workers, _read_fn=pool_workers.organize_read_unit_b_fails, _copy_fn=pool_workers.organize_copy)
-    assert row_tuples(report) == [(ml.PATIENT_A, 0, 0, 0, org.OUTCOME_ORGANIZED, ''), (ml.PATIENT_B, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
+    assert row_tuples(report) == [(A, 0, 0, 0, org.OUTCOME_ORGANIZED, ''), (B, 0, 0, 0, org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
     assert 'SYNTHETIC_unreadable' not in '\n'.join(r.getMessage() for r in caplog.records)
     no_names_in_logs(caplog, layout)
 
 
 # ---------------------------------------------------------------- name claims
 
-def test_two_ids_differing_only_by_case_produce_one_folder_and_one_name_claimed_row(tmp_path):
+@pytest.mark.parametrize('ids', [('SYNTHETIC_Case', 'SYNTHETIC_case'), ('SYNTHETIC_k/z', 'SYNTHETIC_k_z')], ids=['case', 'replaced character'])
+def test_two_ids_differing_only_by_case_or_a_replaced_character_give_two_folders(tmp_path, ids):
     root, study = tmp_path / 'src', generate_uid()
-    for pid in ('SYNTHETIC_Case', 'SYNTHETIC_case'):
-        ml.write_instance(root / 'm' / pid, pid, generate_uid(), study)
+    for n, pid in enumerate(ids):
+        ml.write_instance(root / 'm' / f'SYNTHETIC_{n}', pid, generate_uid(), study)
     report = grouped(root, tmp_path / 'out')
-    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [('SYNTHETIC_Case', org.OUTCOME_ORGANIZED, ''),
-                                                                      ('SYNTHETIC_case', org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
-    assert len(out_listing(tmp_path / 'out')) == 1
+    names = [patient_folder_name(pid) for pid in ids]
+    assert len({name.casefold() for name in names}) == 2  # distinct even on a case-insensitive file system
+    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [(name, org.OUTCOME_ORGANIZED, '') for name in names]
+    assert out_listing(tmp_path / 'out') == sorted(names)
 
 
 def test_two_ids_differing_only_by_whitespace_collide_on_the_name_claim(tmp_path):
@@ -1042,26 +1047,29 @@ def test_two_ids_differing_only_by_whitespace_collide_on_the_name_claim(tmp_path
     root, study = tmp_path / 'src', generate_uid()
     for pid in (padded, plain):
         ml.write_instance(root / 'm' / generate_uid(), pid, generate_uid(), study)
+    name = patient_folder_name(plain)
+    assert patient_folder_name(padded) == name
     first = org._first_pass(root, 1)
-    assert [u.patient_id for u in first.units] == [padded, plain] and {u.name for u in first.units} == {'SYNTHETIC_pad'}  # two units, one sanitized name
+    assert [u.patient_id for u in first.units] == [padded, plain] and {u.name for u in first.units} == {name}  # two units, one folder name
     report = grouped(root, tmp_path / 'out')
-    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [('SYNTHETIC_pad', org.OUTCOME_ORGANIZED, ''),
-                                                                      ('SYNTHETIC_pad', org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
-    assert out_listing(tmp_path / 'out') == ['SYNTHETIC_pad']
-    assert len(under(tmp_path / 'out' / 'SYNTHETIC_pad')) == 1  # never a merged folder
+    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [(name, org.OUTCOME_ORGANIZED, ''),
+                                                                      (name, org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
+    assert out_listing(tmp_path / 'out') == [name]
+    assert len(under(tmp_path / 'out' / name)) == 1  # never a merged folder
 
 
 @pytest.mark.parametrize('workers', [1, 2])
 def test_ids_that_collide_after_sanitizing_give_one_folder_and_the_first_sorting_id_claims_it(tmp_path, workers):
-    ids = ['SYNTHETIC_K_Z', 'SYNTHETIC_k/z', 'SYNTHETIC_k_z']  # one sanitized name apart from case; the exact strings sort in this order
-    assert ids == sorted(ids) and len({org.sanitize_path_component(pid).casefold() for pid in ids}) == 1
+    ids = ['  SYNTHETIC_k_z', ' SYNTHETIC_k_z', 'SYNTHETIC_k_z']  # they differ only in padding; the exact strings sort in this order
+    name = patient_folder_name(ids[-1])
+    assert ids == sorted(ids) and {patient_folder_name(pid) for pid in ids} == {name}
     root, study, files = tmp_path / 'src', generate_uid(), {}
     for folder, pid in zip(('SYNTHETIC_m3', 'SYNTHETIC_m2', 'SYNTHETIC_m1'), ids, strict=True):  # the claimant's file sits in the LAST folder: the claim follows the ID, not the path order
         files[pid] = [ml.write_instance(root / folder, pid, generate_uid(), study)[0]]
     files[ids[0]].append(ml.write_instance(root / 'SYNTHETIC_m3', ids[0], generate_uid(), study)[0])  # the claimant holds two files
     report = grouped(root, tmp_path / 'out', workers=workers)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_ORGANIZED, ''), (org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED), (org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
-    assert [r.patient.casefold() for r in report.rows] == ['synthetic_k_z'] * 3
+    assert [r.patient for r in report.rows] == [name] * 3
     assert len(out_listing(tmp_path / 'out')) == 1  # one folder, never a merged one
     held = {p.name for p in (tmp_path / 'out').rglob('*') if p.is_file() and not p.name.startswith('organize_report') and p.name != org.LOCK_NAME}
     assert held == {p.name for p in files[ids[0]]} and len(held) == 2  # only the claimant's two files
@@ -1182,13 +1190,15 @@ def test_a_grouped_run_over_every_kind_of_file_logs_no_name(tmp_path, caplog, un
 
 
 def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every_refusal_and_stop(tmp_path, caplog, monkeypatch):
-    # Grouped mode cannot reach REASON_MIXED_IDS, NO_DICOM, NO_ID, OUTSIDE_ROOT or the zip refusals (a unit holds one sanitized id, zips are never staged).
-    ext_pid, claimed_pid, nosop_pid = 'SYNTHETIC_MIM_C', 'SYNTHETIC_MIM_c', 'SYNTHETIC_MIM_NOSOP'
+    # Grouped mode cannot reach REASON_MIXED_IDS, NO_DICOM, NO_ID, OUTSIDE_ROOT or the zip refusals (a unit holds one PatientID, zips are never staged).
+    ext_pid, claimed_pid, nosop_pid = ' SYNTHETIC_MIM_C', 'SYNTHETIC_MIM_C', 'SYNTHETIC_MIM_NOSOP'  # padding only: ext_pid sorts first and claims
+    ext_name = patient_folder_name(ext_pid)
+    assert patient_folder_name(claimed_pid) == ext_name
     layout = ml.build_mim_layout(tmp_path / 'src', blank_id=True, zipped=True, hidden=True, root_level=True)  # unreadable files: a second tree below
     late, _ = ml.write_instance(layout.root / 'SYNTHETIC_late_dir', ml.PATIENT_B, generate_uid(), generate_uid(), tags={'Rows': 4})
     ml.corrupt_late_value(late)  # patient B: refused, the full read fails
     victim, _ = ml.write_instance(layout.root / 'SYNTHETIC_c_dir', ext_pid, generate_uid(), generate_uid())  # patient C: organized, and the target of the injections
-    ml.write_instance(layout.root / 'SYNTHETIC_c_dir', claimed_pid, generate_uid(), generate_uid())  # collides with C after sanitizing: NAME_CLAIMED
+    ml.write_instance(layout.root / 'SYNTHETIC_c_dir', claimed_pid, generate_uid(), generate_uid())  # the same folder name as C: NAME_CLAIMED
     ml.write_instance(layout.root / 'SYNTHETIC_nosop_dir', nosop_pid, generate_uid(), generate_uid(), tags={'SOPInstanceUID': ''})  # NO_SOP_UID
     ids = {ml.PATIENT_A, ml.PATIENT_B, ext_pid, claimed_pid, nosop_pid}
     rows, stops_seen = set(), set()
@@ -1226,8 +1236,9 @@ def test_no_name_reaches_a_log_record_or_an_exception_across_runs_that_hit_every
             after_first_pass(patch, lambda _, patch=patch, injected=injected: patch.setattr(dicom_io, 'open', injected, raising=False))
             run(f'out_io_{where.split()[0]}')
     with monkeypatch.context() as patch:  # an I/O error in task B
-        patch.setattr(org, '_copy_all', lambda paths, folder, staging=None: failing(PermissionError(13, LEAK))() if ext_pid in folder.parent.name else real_copy(paths, folder, staging))
-        run('out_copy')
+        patch.setattr(org, '_copy_all', lambda paths, folder, staging=None: failing(PermissionError(13, LEAK))() if ext_name in folder.parent.name else real_copy(paths, folder, staging))
+        copied = run('out_copy')
+    assert (ext_name, org.REASON_IO_ERROR) in [(r.patient, r.reason) for r in copied.rows]
     stops = {  # the stops: each patches one seam and writes nothing
         'out_list': (os, 'scandir', lambda path='.': failing(PermissionError(13, LEAK))() if not isinstance(path, int) and Path(path).name == ml.MONTHS[1] else real_scandir(path)),
         'out_preamble': (org, '_has_preamble', lambda path: failing(PermissionError(13, LEAK))() if path == victim else real_preamble(path)),

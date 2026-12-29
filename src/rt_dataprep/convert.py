@@ -251,8 +251,9 @@ def _convert_patient(folder, out_root, exclude_models, overwrite):
         studies = [_salvage_study(p) for p in sorted(misc_dir.iterdir()) if dicom_io.entry_is(p, 'file') and p not in read]
         log.info('convert: %d malformed or vanished files in misc_files', len(studies))
         misc_taint = {s for s in studies if s}, None in studies
-    blank = [ds for _, ds in misc_headers if not str(ds.get('PatientID', '')).strip()]
-    misc_headers = [(p, ds) for p, ds in misc_headers if str(ds.get('PatientID', '')).strip()]  # blank id: kept, never placed (#12)
+    patient_id = lambda ds: dicom_io.patient_id_text(ds.get('PatientID'))  # noqa: E731 (never the text of None or of bytes)
+    blank = [ds for _, ds in misc_headers if not patient_id(ds).strip()]
+    misc_headers = [(p, ds) for p, ds in misc_headers if patient_id(ds).strip()]  # blank id: kept, never placed (#12)
     headers = [item for found, _ in plan_headers for item in found] + misc_headers  # folder order: plan_<n> by n, then misc_files
     # A series with a blank-id slice in misc_files is short without it: known short, like a slice-missing planning CT. A blank-id
     # copy of a slice already present (same SOPInstanceUID) takes nothing away, and a blank or whitespace UID is no series (#71).

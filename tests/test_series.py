@@ -22,6 +22,7 @@ from rt_dataprep import masks
 from rt_dataprep import series as ser
 from rt_dataprep.dicom_io import CaseRefused, read_header_core
 from rt_dataprep.organize import organize
+from rt_dataprep.path_component import patient_folder_name
 
 PID_B = 'SYNTHETICPTB'
 SECRET = '1.2.3.4.5'  # UID-like, in the message of the exception the tests raise
@@ -1254,17 +1255,18 @@ def test_an_rtstruct_study_that_also_holds_another_series_still_converts_and_the
     if registered:
         reg_for(folder / 'reg.dcm', ct, mr)
     organize(src, org)
+    name = patient_folder_name(PID)
     rows = conv.convert(org, out).rows
     assert (rows[0].folder, rows[0].outcome, rows[0].reason) == ('plan_1', 'converted', '')
-    assert arr(out / PID / 'plan_1' / 'liver.nii.gz').sum() == 27
+    assert arr(out / name / 'plan_1' / 'liver.nii.gz').sum() == 27
     if registered:
         assert files_of(rows, 'plan_1') == ['planning_ct.nii.gz', 'liver.nii.gz', 'series_MR_1.nii.gz', 'series.json']
-        assert sf.read(out / PID / 'plan_1')[-1]['reg_matrix'] == '1 0 0 10 0 1 0 0 0 0 1 0 0 0 0 1'
+        assert sf.read(out / name / 'plan_1')[-1]['reg_matrix'] == '1 0 0 10 0 1 0 0 0 0 1 0 0 0 0 1'
     else:
         assert files_of(rows, 'plan_1') == ['planning_ct.nii.gz', 'liver.nii.gz', 'series.json']
     assert [(r.folder, r.outcome, r.files) for r in rows[1:]] == [  # in its study either way
         ('studies', 'converted', []), ('study_1/series_MR_1', 'converted', ['series_MR_1.nii.gz', 'series.json'])]
-    assert sf.read(study(out))[0]['reg_matrix'] == ''
+    assert sf.read(study(out, patient=name))[0]['reg_matrix'] == ''
 
 
 # ---------------------------------------------------------------- hardening B6 (#42, subset): tolerance boundaries
@@ -1335,6 +1337,28 @@ def test_a_blank_patient_id_series_in_misc_files_is_never_placed(tree):
     conv.convert(org, out)
     assert len(sf.read(out / PID / 'plan_1')) == 1  # the planning CT row only
     assert not study(out).exists() and not (out / PID / 'images').exists()
+
+
+@pytest.mark.parametrize('value', [b'', b'  '], ids=['zero-length', 'spaces'])
+@pytest.mark.parametrize('organized', [False, True], ids=['convert only', 'organize then convert'])
+def test_a_misc_series_with_a_blank_ob_patient_id_is_never_placed(tmp_path, organized, value):
+    """A blank ID in a malformed VR is blank for convert too, never the text of None or of the bytes."""
+    src, org, out = tmp_path / 'src', tmp_path / 'org', tmp_path / 'out'
+    name = patient_folder_name(PID) if organized else PID
+    plan_dir = src / PID / 'p' if organized else org / PID / 'plan_1'
+    plan = make_plan(plan_dir)
+    mr_dir = src / PID / 'mr' if organized else org / PID / 'misc_files'
+    mr = put(mr_dir, frame_uid=plan['ct']['frame_uid'])  # an MR on the plan's frame
+    for path in mr['paths']:
+        ds = pydicom.dcmread(path)
+        ds['PatientID'] = pydicom.DataElement('PatientID', 'OB', value)
+        ds.save_as(path)
+    if organized:
+        organize(src, org)
+        assert len(list((org / name / 'misc_files').iterdir())) == len(mr['paths'])
+    conv.convert(org, out)
+    assert len(sf.read(out / name / 'plan_1')) == 1  # the planning CT row only
+    assert not study(out, patient=name).exists() and not (out / name / 'images').exists()
 
 
 def test_an_unreadable_misc_file_whose_study_can_be_salvaged_skips_that_study_only(tree):

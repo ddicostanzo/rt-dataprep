@@ -1194,8 +1194,8 @@ def test_plain_organize_report_bytes_and_log_lines_are_pinned(tmp_path, monkeypa
     done = lambda n: f'organize: {n} of 6 patients done'  # noqa: E731
     report, texts = _organize_logged(src, out, caplog)
     assert report == (b'patient,plan_count,misc_count,unreadable_count,outcome,reason\r\n'
-                      b'SYNTHETIC_CHAR_A,1,1,1,organized,\r\n'
-                      b'SYNTHETIC_CHAR_B,0,2,0,organized,\r\n'
+                      b'SYNTHETIC_CHAR_A-cfd517b1,1,1,1,organized,\r\n'
+                      b'SYNTHETIC_CHAR_B-7f7accdc,0,2,0,organized,\r\n'
                       b'SYNTHETIC_CHAR_BLANK,0,0,0,refused,source folder holds no file with a PatientID\r\n'
                       b'SYNTHETIC_CHAR_EMPTY,0,0,0,refused,source folder holds no readable DICOM file\r\n'
                       b'SYNTHETIC_CHAR_IO,0,0,0,refused,' + org.REASON_IO_ERROR.encode() + b'\r\n'
@@ -1207,8 +1207,8 @@ def test_plain_organize_report_bytes_and_log_lines_are_pinned(tmp_path, monkeypa
         'organize: <t> s total, <t> s reading (summed over patients), <t> s copying (summed over patients), 14 files, workers 1']
     report, texts = _organize_logged(src, out, caplog)  # a rerun: the two organized folders exist and are skipped
     assert report == (b'patient,plan_count,misc_count,unreadable_count,outcome,reason\r\n'
-                      b'SYNTHETIC_CHAR_A,0,0,1,skipped,output folder already exists\r\n'
-                      b'SYNTHETIC_CHAR_B,0,0,0,skipped,output folder already exists\r\n'
+                      b'SYNTHETIC_CHAR_A-cfd517b1,0,0,1,skipped,output folder already exists\r\n'
+                      b'SYNTHETIC_CHAR_B-7f7accdc,0,0,0,skipped,output folder already exists\r\n'
                       b'SYNTHETIC_CHAR_BLANK,0,0,0,refused,source folder holds no file with a PatientID\r\n'
                       b'SYNTHETIC_CHAR_EMPTY,0,0,0,refused,source folder holds no readable DICOM file\r\n'
                       b'SYNTHETIC_CHAR_IO,0,0,0,refused,' + org.REASON_IO_ERROR.encode() + b'\r\n'

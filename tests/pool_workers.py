@@ -5,6 +5,8 @@ import signal
 import time
 from pathlib import Path
 
+from rt_dataprep.path_component import patient_folder_name
+
 MARKER = 'original'  # a test patches this in the parent; a spawned worker re-imports the module and sees the original
 RAISE_NAME = 'boom'  # the patient folder name the per-stage raisers below fail on
 SECRET = 'SYNTHETIC_secret_message'  # what a raising worker puts in its exception: it must never appear anywhere
@@ -73,7 +75,7 @@ def log_info(value):
 
 
 def _name(folder):
-    """The patient's name: a folder's name, or a grouped run's unit (organize.Unit) name, its sanitized PatientID."""
+    """The patient's name: a folder's name, or a grouped run's unit (organize.Unit) name, its patient folder name."""
     return getattr(folder, 'name', None) or Path(folder).name
 
 
@@ -153,7 +155,7 @@ def organize_read_b_fails(folder, *args, **kwargs):
     return organize_read(folder)
 
 
-FAIL_UNIT = 'SYNTHETIC_MIM_B'  # the grouped run's unit (sanitized PatientID) that organize_read_unit_b_fails fails on
+FAIL_UNIT = patient_folder_name('SYNTHETIC_MIM_B')  # the grouped run's unit (folder name) that organize_read_unit_b_fails fails on
 
 
 def organize_read_unit_b_fails(unit, *args, **kwargs):

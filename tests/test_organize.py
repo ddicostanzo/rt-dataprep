@@ -19,8 +19,10 @@ import synthetic_dicom as sd
 from rt_dataprep import dicom_io
 from rt_dataprep import organize as org
 from rt_dataprep.organize import organize
+from rt_dataprep.path_component import patient_folder_name
 
 PID = 'SYNTHETIC_P1'
+NAME = patient_folder_name(PID)  # its output folder
 EARLY, LATE = '20240105', '20240301'
 # Has the preamble but pydicom cannot parse it: a sequence of undefined length whose item ends mid-element.
 TRUNCATED = (bytes(128) + b'DICM' + b'\x08\x11\x40\x11SQ\x00\x00\xff\xff\xff\xff' + b'\xfe\xff\x00\xe0\xff\xff\xff\xff'
@@ -82,11 +84,11 @@ def test_a1_1_two_planning_studies_numbered_by_date(tree):
     late = planning_study(src / PID / 'a', date=LATE)  # name order disagrees with date order: dates must decide
     early = planning_study(src / PID / 'z', date=EARLY)
     report = organize(src, out)
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
-    assert modalities(out / PID / 'plan_2') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
-    assert ct_series_uids(out / PID / 'plan_1') == {early['ct']['series_uid']}
-    assert ct_series_uids(out / PID / 'plan_2') == {late['ct']['series_uid']}
-    assert not (out / PID / 'misc_files').exists()
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert modalities(out / NAME / 'plan_2') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert ct_series_uids(out / NAME / 'plan_1') == {early['ct']['series_uid']}
+    assert ct_series_uids(out / NAME / 'plan_2') == {late['ct']['series_uid']}
+    assert not (out / NAME / 'misc_files').exists()
     assert [(r.plans, r.misc, r.unreadable, r.outcome) for r in report.rows] == [(2, 0, 0, org.OUTCOME_ORGANIZED)]
 
 
@@ -96,8 +98,8 @@ def test_a1_2_reg_referenced_diagnostic_study_is_copied(tree):
     mr = sd.write_ct_series(mk(src / PID / 'mr'), np.zeros((2, 4, 4)), modality='MR', patient_id=PID)
     sd.write_reg(src / PID / 'plan' / 'reg.dcm', study['study'], mr['study_uid'], patient_id=PID)
     organize(src, out)
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1, REG=1, MR=2)
-    assert not (out / PID / 'misc_files').exists()
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1, REG=1, MR=2)
+    assert not (out / NAME / 'misc_files').exists()
 
 
 def test_a1_2_same_file_names_in_one_plan_are_all_kept(tree):
@@ -106,7 +108,7 @@ def test_a1_2_same_file_names_in_one_plan_are_all_kept(tree):
     mr = sd.write_ct_series(mk(src / PID / 'mr'), np.zeros((3, 4, 4)), modality='MR', patient_id=PID)  # prefix ct, like the CT
     sd.write_reg(src / PID / 'plan' / 'reg.dcm', study['study'], mr['study_uid'], patient_id=PID)
     organize(src, out)
-    assert modalities(out / PID / 'plan_1')['MR'] == 3
+    assert modalities(out / NAME / 'plan_1')['MR'] == 3
 
 
 def test_a1_3_reg_to_other_planning_study_copies_nothing(tree):
@@ -115,10 +117,10 @@ def test_a1_3_reg_to_other_planning_study_copies_nothing(tree):
     b = planning_study(src / PID / 'b', date=LATE)
     sd.write_reg(src / PID / 'a' / 'reg.dcm', a['study'], b['study'], patient_id=PID)
     organize(src, out)
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1, REG=1)
-    assert modalities(out / PID / 'plan_2') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
-    assert ct_series_uids(out / PID / 'plan_1') == {a['ct']['series_uid']}
-    assert ct_series_uids(out / PID / 'plan_2') == {b['ct']['series_uid']}
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1, REG=1)
+    assert modalities(out / NAME / 'plan_2') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert ct_series_uids(out / NAME / 'plan_1') == {a['ct']['series_uid']}
+    assert ct_series_uids(out / NAME / 'plan_2') == {b['ct']['series_uid']}
 
 
 def test_a1_4_localizer_excluded_model_and_orphan_go_to_misc(tree):
@@ -129,9 +131,9 @@ def test_a1_4_localizer_excluded_model_and_orphan_go_to_misc(tree):
     planning_study(src / PID / 'acuity', model='Acuity Sim', date=LATE)  # 3 CT + struct + plan + dose
     sd.write_ct_series(mk(src / PID / 'orphan'), np.zeros((2, 4, 4)), patient_id=PID)
     report = organize(src, out)
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
-    assert not (out / PID / 'plan_2').exists()
-    assert modalities(out / PID / 'misc_files') == Counter(CT=1 + 3 + 2, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert not (out / NAME / 'plan_2').exists()
+    assert modalities(out / NAME / 'misc_files') == Counter(CT=1 + 3 + 2, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
     assert report.rows[0].misc == 9
 
 
@@ -144,7 +146,7 @@ def test_a1_5_two_plans_on_one_ct_and_struct(tree):
     dose2 = sd.write_rtdose(src / PID / 'x' / 'dose2.dcm', np.ones((1, 2, 2)), plan_sop_uid=plan2, **study)
     organize(src, out)
     for name, plan, dose in (('plan_1', plan2, dose2), ('plan_2', first['plan'], first['dose'])):  # plan time orders them
-        folder = out / PID / name
+        folder = out / NAME / name
         assert modalities(folder) == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
         assert {header(p).SOPInstanceUID for p in folder.iterdir() if header(p).Modality in ('RTPLAN', 'RTDOSE')} == {plan, dose}
 
@@ -163,7 +165,7 @@ def test_a1_5b_two_planning_cts_in_one_study(tree):
         plans.append(sd.write_rtplan(folder / f'plan{tag}.dcm', struct, np.zeros((2, 3)), **study))
     report = organize(src, out)
     assert report.rows[0].plans == 2
-    plan_folders = sorted((out / PID).glob('plan_*'))
+    plan_folders = sorted((out / NAME).glob('plan_*'))
     assert [f.name for f in plan_folders] == ['plan_1', 'plan_2']
     for folder, plan in zip(plan_folders, plans, strict=True):
         assert any(folder.iterdir())
@@ -174,7 +176,7 @@ def test_a1_6_hostile_patient_id_stays_inside_out_root(tree, tmp_path):
     src, out = tree
     planning_study(src / 'p', pid='../evil')
     organize(src, out)
-    created = out / '_evil'  # every unsafe character, a separator too, is '_'; the leading dots are stripped
+    created = out / '_._evil-2d6afc71'  # every unsafe character, a separator too, is '_', as is one leading dot; altered, so hashed
     assert created.resolve().is_relative_to(out.resolve())
     assert (created / 'plan_1').is_dir()
     assert not (tmp_path / 'evil').exists()
@@ -197,19 +199,19 @@ def test_incomplete_chain_plan_is_left_over(tree):
     sd.write_rtplan(src / PID / 'a' / 'stray.dcm', pydicom.uid.generate_uid(), np.zeros((2, 3)), patient_id=PID,
                     study_uid=study['study'])  # names an RTSTRUCT that does not exist
     organize(src, out)
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
-    assert modalities(out / PID / 'misc_files') == Counter(RTPLAN=1)
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert modalities(out / NAME / 'misc_files') == Counter(RTPLAN=1)
 
 
 def test_existing_output_folder_is_skipped_and_counted(tree):
     src, out = tree
     planning_study(src / 'p')
-    (out / PID).mkdir(parents=True)
-    (out / PID / 'keep.txt').write_text('earlier run')
+    (out / NAME).mkdir(parents=True)
+    (out / NAME / 'keep.txt').write_text('earlier run')
     report = organize(src, out)
-    assert [p.name for p in (out / PID).iterdir()] == ['keep.txt']
+    assert [p.name for p in (out / NAME).iterdir()] == ['keep.txt']
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
-    assert rows(out) == [dict(patient=PID, plan_count='0', misc_count='0', unreadable_count='0',
+    assert rows(out) == [dict(patient=NAME, plan_count='0', misc_count='0', unreadable_count='0',
                               outcome=org.OUTCOME_SKIPPED, reason=org.REASON_EXISTS)]
 
 
@@ -217,7 +219,7 @@ def test_an_existing_output_folder_is_skipped_before_grouping(tree, monkeypatch)
     """#180: a skipped patient is never grouped, so a grouping error cannot turn a skip into an abort."""
     src, out = tree
     planning_study(src / 'p')
-    (out / PID).mkdir(parents=True)
+    (out / NAME).mkdir(parents=True)
     monkeypatch.setattr(org, '_group', lambda *a: 1 / 0)
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
@@ -225,15 +227,17 @@ def test_an_existing_output_folder_is_skipped_before_grouping(tree, monkeypatch)
 
 def test_colliding_sanitized_names_refuse_the_later_patient(tree, caplog):
     src, out = tree
-    planning_study(src / 'p1', pid='SYNTHETIC_a b', date=EARLY)
+    planning_study(src / 'p1', pid=' SYNTHETIC_a_b', date=EARLY)
     planning_study(src / 'p2', pid='SYNTHETIC_a_b', date=LATE)  # a different PatientID, the same folder name
+    name = patient_folder_name('SYNTHETIC_a_b')
+    assert patient_folder_name(' SYNTHETIC_a_b') == name
     caplog.set_level(logging.DEBUG)
     report = organize(src, out)
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED, org.OUTCOME_REFUSED]
     assert report.rows[1].reason == org.REASON_NAME_CLAIMED
     assert (report.rows[1].plans, report.rows[1].misc) == (0, 0)
-    assert ct_series_uids(out / 'SYNTHETIC_a_b' / 'plan_1')  # the first patient's tree, with one plan only
-    assert [p.name for p in (out / 'SYNTHETIC_a_b').glob('plan_*')] == ['plan_1']
+    assert ct_series_uids(out / name / 'plan_1')  # the first patient's tree, with one plan only
+    assert [p.name for p in (out / name).glob('plan_*')] == ['plan_1']
     assert [r['outcome'] for r in rows(out)] == [org.OUTCOME_ORGANIZED, org.OUTCOME_REFUSED]
     text = ' '.join(r.getMessage() for r in caplog.records)
     for secret in ('SYNTHETIC', str(out.parent), EARLY, LATE):
@@ -251,7 +255,7 @@ def test_refusal_exceptions_and_logs_carry_no_identifiers(tree, caplog):
     report = organize(src, out)
     assert [r.reason for r in report.rows] == ['', org.REASON_MIXED_IDS]
     assert report.rows[0].unreadable == 1
-    assert not (out / 'SYNTHETIC_m1').exists()
+    assert not (out / patient_folder_name('SYNTHETIC_m1')).exists()
     text = ' '.join(r.getMessage() for r in caplog.records)
     assert text  # the run did log
     for secret in ('SYNTHETIC', str(out.parent), EARLY):
@@ -272,7 +276,7 @@ def test_cli_runs_organize_and_exits_zero(tree):
     planning_study(src / 'p')
     done = subprocess.run([sys.executable, '-m', 'rt_dataprep', 'organize', str(src), str(out)], capture_output=True, text=True)
     assert done.returncode == 0
-    assert (out / PID / 'plan_1').is_dir()
+    assert (out / NAME / 'plan_1').is_dir()
     assert PID not in done.stdout + done.stderr
 
 
@@ -320,8 +324,8 @@ def test_a1_8_rtstruct_in_another_study_goes_to_the_plan_folder(tree):
     sd.write_rtdose(folder / 'dose.dcm', np.ones((1, 2, 2)), plan_sop_uid=plan, patient_id=PID, study_uid=ct['study_uid'])
     report = organize(src, out)
     assert [(r.plans, r.misc) for r in report.rows] == [(1, 0)]
-    assert not (out / PID / 'misc_files').exists()
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
+    assert not (out / NAME / 'misc_files').exists()
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)
 
 
 def test_a_file_without_sop_instance_uid_refuses_the_patient_not_the_run(tree):
@@ -333,7 +337,7 @@ def test_a_file_without_sop_instance_uid_refuses_the_patient_not_the_run(tree):
     ds.save_as(path)
     organize(src, out)
     assert (rows(out)[0]['outcome'], rows(out)[0]['reason']) == ('refused', org.REASON_NO_SOP_UID)
-    assert not (out / PID).exists()
+    assert not (out / NAME).exists()
 
 
 def test_one_rtplan_in_two_sub_folders_gives_one_plan_folder(tree):
@@ -346,11 +350,11 @@ def test_one_rtplan_in_two_sub_folders_gives_one_plan_folder(tree):
         copy.SeriesDescription = 'SYNTHETIC_COPY'  # the one byte that tells the second path's copy from the first's
         copy.save_as(src / PID / 'b' / name)
     organize(src, out)
-    assert sorted(p.name for p in (out / PID).iterdir()) == ['misc_files', 'plan_1']
-    assert modalities(out / PID / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)  # one dose, not two to sum
-    assert modalities(out / PID / 'misc_files') == Counter(RTPLAN=1, RTDOSE=1)
+    assert sorted(p.name for p in (out / NAME).iterdir()) == ['misc_files', 'plan_1']
+    assert modalities(out / NAME / 'plan_1') == Counter(CT=3, RTSTRUCT=1, RTPLAN=1, RTDOSE=1)  # one dose, not two to sum
+    assert modalities(out / NAME / 'misc_files') == Counter(RTPLAN=1, RTDOSE=1)
     for folder, description in (('plan_1', None), ('misc_files', 'SYNTHETIC_COPY')):  # the first path's copy is the plan's
-        assert {header(p).get('SeriesDescription') for p in (out / PID / folder).iterdir()
+        assert {header(p).get('SeriesDescription') for p in (out / NAME / folder).iterdir()
                 if header(p).Modality in ('RTPLAN', 'RTDOSE')} == {description}
 
 
@@ -376,7 +380,7 @@ def test_a_file_with_a_blank_patient_id_goes_to_misc_and_the_patient_is_organize
     blank_id(src / PID / 'q' / 'planb.dcm')
     organize(src, out)
     assert (rows(out)[0]['outcome'], rows(out)[0]['plan_count']) == ('organized', '1')
-    assert modalities(out / PID / 'misc_files')['RTPLAN'] == 1
+    assert modalities(out / NAME / 'misc_files')['RTPLAN'] == 1
 
 
 def test_a_folder_of_blank_patient_ids_only_is_refused(tree):
@@ -427,9 +431,9 @@ def test_files_are_found_by_preamble_not_extension(tree, tmp_path):
     (mixed / 'src' / PID / 'a' / 'tiny').write_bytes(b'0123456789')
     reports = [organize(root / 'src', root / 'out') for root in (plain, mixed)]
     assert [(r.plans, r.misc, r.unreadable) for r in reports[1].rows] == [(r.plans, r.misc, r.unreadable) for r in reports[0].rows]
-    assert modalities(mixed / 'out' / PID / 'plan_1') == modalities(plain / 'out' / PID / 'plan_1')
-    assert not (mixed / 'out' / PID / 'misc_files').exists()
-    assert not list((mixed / 'out' / PID).rglob('notes.txt')) and not list((mixed / 'out' / PID).rglob('tiny'))
+    assert modalities(mixed / 'out' / NAME / 'plan_1') == modalities(plain / 'out' / NAME / 'plan_1')
+    assert not (mixed / 'out' / NAME / 'misc_files').exists()
+    assert not list((mixed / 'out' / NAME).rglob('notes.txt')) and not list((mixed / 'out' / NAME).rglob('tiny'))
 
 
 def redate_ct(study, **dates):
@@ -445,7 +449,7 @@ def redate_ct(study, **dates):
 
 
 def plan_ct_series(out):
-    return [ct_series_uids(out / PID / f'plan_{n}') for n in (1, 2)]
+    return [ct_series_uids(out / NAME / f'plan_{n}') for n in (1, 2)]
 
 
 def test_ct_without_series_date_sorts_by_study_date(tree):
@@ -470,10 +474,10 @@ def test_ct_without_any_date_is_the_last_plan(tree):
 def test_unreadable_dicom_is_copied_to_misc_files(tree, workers):
     src, out = tree
     planning_study(src / PID / 'a')
-    (src / PID / 'a' / 'cut.dcm').write_bytes(TRUNCATED)
+    (src / PID / 'a' / 'cut').write_bytes(TRUNCATED)
     report = organize(src, out, workers=workers)
-    assert (out / PID / 'misc_files' / 'cut.dcm').read_bytes() == TRUNCATED
-    assert [f.name for f in (out / PID / 'misc_files').iterdir()] == ['cut.dcm']
+    assert (out / NAME / 'misc_files' / 'cut').read_bytes() == TRUNCATED
+    assert [f.name for f in (out / NAME / 'misc_files').iterdir()] == ['cut']
     assert [(r.plans, r.misc, r.unreadable) for r in report.rows] == [(1, 1, 1)]
     assert rows(out)[0]['misc_count'] == rows(out)[0]['unreadable_count'] == '1'
 
@@ -484,7 +488,7 @@ def test_a_series_split_between_blank_and_real_patient_ids_refuses_the_patient(t
     blank_id(next((src / PID / 'p').glob('ct*.dcm')))  # one planning CT slice loses its id
     organize(src, out)
     assert (rows(out)[0]['outcome'], rows(out)[0]['reason']) == ('refused', org.REASON_SPLIT_SERIES)
-    assert not (out / PID).exists()
+    assert not (out / NAME).exists()
 
 
 def test_a_blank_id_duplicate_of_a_present_slice_does_not_refuse_the_patient(tree):
@@ -555,7 +559,7 @@ def test_ctrl_c_during_the_copy_leaves_no_partial_folder(tree, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         organize(src, out)
     assert not [p for p in out.iterdir() if p.name.endswith('.partial')]
-    assert (out / PID).is_dir() and not (out / 'SYNTHETIC_SECOND').exists()
+    assert (out / NAME).is_dir() and not (out / patient_folder_name('SYNTHETIC_SECOND')).exists()
 
 
 def test_workers_1_and_4_give_identical_rows_and_copied_trees(tree, tmp_path):
@@ -566,8 +570,9 @@ def test_workers_1_and_4_give_identical_rows_and_copied_trees(tree, tmp_path):
     planning_study(src / 'SYNTHETIC_SECOND' / 'a', pid='SYNTHETIC_SECOND')
     reports = [organize(src, tmp_path / f'out{n}', workers=n) for n in (1, 4)]
     assert reports[0].rows == reports[1].rows and reports[0].rows[0].unreadable == 1
-    assert snapshot(tmp_path / 'out1' / PID) == snapshot(tmp_path / 'out4' / PID)
-    assert snapshot(tmp_path / 'out1' / 'SYNTHETIC_SECOND') == snapshot(tmp_path / 'out4' / 'SYNTHETIC_SECOND')
+    assert snapshot(tmp_path / 'out1' / NAME) == snapshot(tmp_path / 'out4' / NAME)
+    second = patient_folder_name('SYNTHETIC_SECOND')
+    assert snapshot(tmp_path / 'out1' / second) and snapshot(tmp_path / 'out1' / second) == snapshot(tmp_path / 'out4' / second)
     assert [r.outcome for r in reports[1].rows] == [org.OUTCOME_ORGANIZED] * 2
 
 
@@ -585,7 +590,7 @@ def test_a_preamble_oserror_refuses_that_patient_only(tree, monkeypatch):
     monkeypatch.setattr(org, '_has_preamble', flaky)
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_ORGANIZED, ''), (org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
-    assert (out / PID / 'plan_1').is_dir() and not (out / 'SYNTHETIC_SECOND').exists()
+    assert (out / NAME / 'plan_1').is_dir() and not (out / patient_folder_name('SYNTHETIC_SECOND')).exists()
     assert not [p for p in out.iterdir() if p.name.endswith('.partial')]
 
 
@@ -662,7 +667,7 @@ def test_hidden_folders_are_not_walked(tree):
     planning_study(src / '.SYNTHETIC_OLD.partial' / 'a', pid='SYNTHETIC_OLD')  # an old output root's leftover
     planning_study(src / PID / '.cache', pid='SYNTHETIC_OTHER')  # would be REASON_MIXED_IDS if walked
     rows = organize(src, out).rows
-    assert [(r.patient, r.outcome) for r in rows] == [(PID, org.OUTCOME_ORGANIZED)]
+    assert [(r.patient, r.outcome) for r in rows] == [(NAME, org.OUTCOME_ORGANIZED)]
 
 
 @pytest.mark.skipif(os.name != 'posix' or os.geteuid() == 0, reason='root lists any folder; Windows has no mode bits')
@@ -677,7 +682,7 @@ def test_an_unlistable_subfolder_refuses_the_patient(tree):
     finally:
         locked.chmod(0o755)
     assert (row.outcome, row.reason) == (org.OUTCOME_REFUSED, org.REASON_IO_ERROR)
-    assert not (out / PID).exists()
+    assert not (out / NAME).exists()
 
 
 # ---------------------------------------------------------------- hardening B8 (#98): workers, timing line, Ctrl-C
@@ -736,18 +741,18 @@ def stale(tree, tmp_path):
     planning_study(src / PID / 'p')
     organize(src, out)
     organize(src, tmp_path / 'fresh')
-    (out / PID / 'marker.txt').write_text('stale')
-    next((out / PID / 'plan_1').glob('ct*.dcm')).unlink()
+    (out / NAME / 'marker.txt').write_text('stale')
+    next((out / NAME / 'plan_1').glob('ct*')).unlink()
     return src, out, tmp_path / 'fresh'
 
 
 def test_o1_without_overwrite_an_existing_folder_is_skipped_and_untouched(stale, caplog):
     src, out, fresh = stale
-    before = snapshot(out / PID)
+    before = snapshot(out / NAME)
     caplog.set_level(logging.INFO)
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
     assert counts(caplog) == (0, 0)
 
 
@@ -756,7 +761,7 @@ def test_o2_overwrite_replaces_a_stale_folder_with_a_fresh_run(stale, caplog):
     caplog.set_level(logging.INFO)
     report = organize(src, out, overwrite=True)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_ORGANIZED, '')]
-    assert snapshot(out / PID) == snapshot(fresh / PID)
+    assert snapshot(out / NAME) == snapshot(fresh / NAME)
     assert hidden(out) == []
     assert counts(caplog) == (1, 0)
 
@@ -765,11 +770,11 @@ def test_t1d_without_overwrite_a_dangling_link_at_the_output_name_is_an_existing
     src, out = tree
     planning_study(src / PID / 'p')
     out.mkdir()
-    (out / PID).symlink_to(out / 'SYNTHETIC_missing', target_is_directory=True)
+    (out / NAME).symlink_to(out / 'SYNTHETIC_missing', target_is_directory=True)
     caplog.set_level(logging.INFO)
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
-    assert (out / PID).is_symlink() and hidden(out) == []
+    assert (out / NAME).is_symlink() and hidden(out) == []
 
 
 def test_o2_overwrite_with_no_existing_folder_is_a_plain_new_run(tree, caplog):
@@ -782,7 +787,7 @@ def test_o2_overwrite_with_no_existing_folder_is_a_plain_new_run(tree, caplog):
 
 def test_o3_a_copy_failure_under_overwrite_keeps_the_old_folder(stale, monkeypatch, caplog):
     src, out, fresh = stale
-    before, real, calls = snapshot(out / PID), org.shutil.copy2, []
+    before, real, calls = snapshot(out / NAME), org.shutil.copy2, []
 
     def failing_copy(source, target):
         calls.append(target)
@@ -794,16 +799,16 @@ def test_o3_a_copy_failure_under_overwrite_keeps_the_old_folder(stale, monkeypat
     caplog.set_level(logging.INFO)
     report = organize(src, out, overwrite=True)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
     assert counts(caplog) == (0, 0)  # a patient that raised adds nothing
 
 
 def test_o4_a_failed_move_into_place_rolls_back_and_leaks_nothing(stale, monkeypatch, caplog):
     src, out, fresh = stale
-    before, real = snapshot(out / PID), dicom_io.rename_dir
+    before, real = snapshot(out / NAME), dicom_io.rename_dir
 
     def failing_rename(source, target):
-        if source.name == f'.{PID}.partial':
+        if source.name == f'.{NAME}.partial':
             raise OSError(f'cannot rename {source} to {target}')
         return real(source, target)
 
@@ -811,22 +816,22 @@ def test_o4_a_failed_move_into_place_rolls_back_and_leaks_nothing(stale, monkeyp
     caplog.set_level(logging.DEBUG)
     report = organize(src, out, overwrite=True)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_REFUSED, org.REASON_IO_ERROR)]
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
     assert caplog.text and PID not in caplog.text and str(out.parent) not in caplog.text
 
 
 def test_o5_recovery_restores_or_deletes_the_old_folder_with_or_without_overwrite(stale):
     src, out, fresh = stale
-    before = snapshot(out / PID)
-    (out / PID).rename(out / f'.{PID}.old')  # killed between the two swap renames
-    (out / f'.{PID}.partial').mkdir()
+    before = snapshot(out / NAME)
+    (out / NAME).rename(out / f'.{NAME}.old')  # killed between the two swap renames
+    (out / f'.{NAME}.partial').mkdir()
     report = organize(src, out)
     assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_SKIPPED, org.REASON_EXISTS)]
-    assert snapshot(out / PID) == before and hidden(out) == []
-    (out / f'.{PID}.old').mkdir()  # killed after the swap, before the delete
-    (out / f'.{PID}.old' / 'old.txt').write_text('old')
+    assert snapshot(out / NAME) == before and hidden(out) == []
+    (out / f'.{NAME}.old').mkdir()  # killed after the swap, before the delete
+    (out / f'.{NAME}.old' / 'old.txt').write_text('old')
     organize(src, out)
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
 
 
 @pytest.mark.parametrize('refusal', ['sop', 'split'])
@@ -839,12 +844,12 @@ def test_o6_a_patient_refused_after_its_name_is_known_keeps_its_folder_and_count
         ds.save_as(first)
     else:
         blank_id(first)
-    before = snapshot(out / PID)
+    before = snapshot(out / NAME)
     caplog.set_level(logging.INFO)
     report = organize(src, out, overwrite=True)
     assert [(r.outcome, r.reason) for r in report.rows] == [
         (org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID if refusal == 'sop' else org.REASON_SPLIT_SERIES)]
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
     assert counts(caplog) == (0, 1)
 
 
@@ -859,11 +864,11 @@ def test_o6_an_unreadable_rtplan_under_overwrite_keeps_the_plan_folders(stale, m
         return real(path)
 
     monkeypatch.setattr(dicom_io, 'read_header_core', flaky)
-    before = snapshot(out / PID)
+    before = snapshot(out / NAME)
     caplog.set_level(logging.INFO)
     report = organize(src, out, overwrite=True)
     assert [(r.outcome, r.plans) for r in report.rows] == [(org.OUTCOME_ORGANIZED, 0)]
-    assert snapshot(out / PID) == before and hidden(out) == []
+    assert snapshot(out / NAME) == before and hidden(out) == []
     assert counts(caplog) == (0, 1)
 
 
@@ -883,19 +888,20 @@ def test_o6_a_refusal_with_no_existing_folder_is_not_kept_and_never_recovers(tre
     ds = pydicom.dcmread(next((src / PID / 'p').glob('ct*.dcm')))
     del ds.SOPInstanceUID
     ds.save_as(next((src / PID / 'p').glob('ct*.dcm')))
-    (out / f'.{PID}.old').mkdir(parents=True)  # refused before the claimed check: recovery never runs
+    (out / f'.{NAME}.old').mkdir(parents=True)  # refused before the claimed check: recovery never runs
     caplog.set_level(logging.INFO)
     organize(src, out, overwrite=True)
-    assert hidden(out) == [f'.{PID}.old'] and not (out / PID).exists()
+    assert hidden(out) == [f'.{NAME}.old'] and not (out / NAME).exists()
     assert counts(caplog) == (0, 0)
 
 
 def test_o7_a_later_same_name_folder_is_refused_and_never_touches_the_first_output(tree, caplog):
     src, out = tree
-    name = 'SYNTHETIC_a_b'
-    planning_study(src / 'p1', pid='SYNTHETIC_a b', date=EARLY)
-    planning_study(src / 'p2', pid=name, date=LATE)  # same folder name, claimed by p1
-    planning_study(src / 'p3', pid=name, date=LATE, tag='x')
+    pid, name = 'SYNTHETIC_a_b', patient_folder_name('SYNTHETIC_a_b')
+    assert patient_folder_name(' ' + pid) == name
+    planning_study(src / 'p1', pid=' ' + pid, date=EARLY)
+    planning_study(src / 'p2', pid=pid, date=LATE)  # same folder name, claimed by p1
+    planning_study(src / 'p3', pid=pid, date=LATE, tag='x')
     ds = pydicom.dcmread(next((src / 'p3').glob('ctx*.dcm')))
     del ds.SOPInstanceUID  # refused before the claimed check
     ds.save_as(next((src / 'p3').glob('ctx*.dcm')))
@@ -918,9 +924,9 @@ def _drop_sop_uid(folder):
 
 def test_t2a_two_refused_folders_for_one_output_name_count_one_kept(tree, caplog):
     src, out = tree
-    name = 'SYNTHETIC_twin'
-    planning_study(src / 'p1', pid=name, date=EARLY)
-    planning_study(src / 'p2', pid=name, date=LATE)
+    pid, name = 'SYNTHETIC_twin', patient_folder_name('SYNTHETIC_twin')
+    planning_study(src / 'p1', pid=pid, date=EARLY)
+    planning_study(src / 'p2', pid=pid, date=LATE)
     _drop_sop_uid(src / 'p1')
     _drop_sop_uid(src / 'p2')
     (out / name).mkdir(parents=True)
@@ -932,9 +938,9 @@ def test_t2a_two_refused_folders_for_one_output_name_count_one_kept(tree, caplog
 
 def test_t2b_a_refused_folder_then_an_organized_one_for_one_name_count_one_replaced(tree, caplog):
     src, out = tree
-    name = 'SYNTHETIC_twin'
-    planning_study(src / 'p1', pid=name, date=EARLY)
-    planning_study(src / 'p2', pid=name, date=LATE)
+    pid, name = 'SYNTHETIC_twin', patient_folder_name('SYNTHETIC_twin')
+    planning_study(src / 'p1', pid=pid, date=EARLY)
+    planning_study(src / 'p2', pid=pid, date=LATE)
     _drop_sop_uid(src / 'p1')  # sorts first: kept, then p2 replaces the same folder
     (out / name).mkdir(parents=True)
     (out / name / 'marker.txt').write_text('stale')
@@ -947,10 +953,11 @@ def test_t2b_a_refused_folder_then_an_organized_one_for_one_name_count_one_repla
 
 def test_o7_the_refused_same_name_folders_never_recover_or_rename_and_the_first_output_equals_a_solo_run(tree, tmp_path, monkeypatch):
     src, out = tree
-    name = 'SYNTHETIC_a_b'
-    planning_study(src / 'p1', pid='SYNTHETIC_a b', date=EARLY)
-    planning_study(src / 'p2', pid=name, date=LATE)  # refused by the claim
-    planning_study(src / 'p3', pid=name, date=LATE, tag='x')
+    pid, name = 'SYNTHETIC_a_b', patient_folder_name('SYNTHETIC_a_b')
+    assert patient_folder_name(' ' + pid) == name
+    planning_study(src / 'p1', pid=' ' + pid, date=EARLY)
+    planning_study(src / 'p2', pid=pid, date=LATE)  # refused by the claim
+    planning_study(src / 'p3', pid=pid, date=LATE, tag='x')
     _drop_sop_uid(src / 'p3')  # refused before the claim
     solo = tmp_path / 'solo'
     shutil.copytree(src / 'p1', solo / 'p1')
@@ -1029,10 +1036,11 @@ def test_two_patient_processes_give_the_same_tree_rows_and_counts_as_one_under_o
     del ds.SOPInstanceUID
     ds.save_as(path)
     caplog.set_level(logging.INFO)
+    a, b, c = (patient_folder_name(f'SYNTHETIC_{x}') for x in 'ABC')
     results = {}
     for n in (1, 2):
         out = tmp_path / f'out{n}'
-        for name in ('SYNTHETIC_B', 'SYNTHETIC_C'):
+        for name in (b, c):
             (out / name).mkdir(parents=True)
             (out / name / 'old.txt').write_text('old')
         caplog.clear()
@@ -1040,9 +1048,9 @@ def test_two_patient_processes_give_the_same_tree_rows_and_counts_as_one_under_o
     assert results[2] == results[1]
     rows1, tree1, counted, left = results[1]
     assert [(r.patient, r.outcome, r.reason) for r in rows1] == [
-        ('SYNTHETIC_A', org.OUTCOME_ORGANIZED, ''), ('SYNTHETIC_A', org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED),
-        ('SYNTHETIC_B', org.OUTCOME_ORGANIZED, ''), ('SYNTHETIC_C', org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID)]
-    assert counted == (1, 1) and left == [] and 'SYNTHETIC_C/old.txt' in tree1 and 'SYNTHETIC_B/old.txt' not in tree1
+        (a, org.OUTCOME_ORGANIZED, ''), (a, org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED),
+        (b, org.OUTCOME_ORGANIZED, ''), (c, org.OUTCOME_REFUSED, org.REASON_NO_SOP_UID)]
+    assert counted == (1, 1) and left == [] and f'{c}/old.txt' in tree1 and f'{b}/old.txt' not in tree1
 
 
 def test_an_unexpected_error_in_the_read_task_aborts_a_two_process_run_with_the_report_and_no_message(tree, capfd):
@@ -1092,7 +1100,7 @@ def test_an_oserror_in_the_copy_task_or_in_recover_refuses_that_patient_and_the_
         return real_copy(paths, folder)
 
     def recover(root, name):
-        if name == 'SYNTHETIC_B':
+        if name == patient_folder_name('SYNTHETIC_B'):
             raise OSError('permission denied /secret/path')
         return real_recover(root, name)
 
@@ -1101,15 +1109,15 @@ def test_an_oserror_in_the_copy_task_or_in_recover_refuses_that_patient_and_the_
     report = organize(src, out)
     assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [
         ('a', org.OUTCOME_REFUSED, org.REASON_IO_ERROR), ('b', org.OUTCOME_REFUSED, org.REASON_IO_ERROR),
-        ('SYNTHETIC_C', org.OUTCOME_ORGANIZED, '')]
-    assert hidden(out) == [] and not (out / 'SYNTHETIC_A').exists()
+        (patient_folder_name('SYNTHETIC_C'), org.OUTCOME_ORGANIZED, '')]
+    assert hidden(out) == [] and not (out / patient_folder_name('SYNTHETIC_A')).exists()
 
 
 def test_a_target_outside_the_root_still_raises_value_error_not_an_internal_row(tree, monkeypatch):
     src, out = tree
     planning_study(src / 'a' / 'p', pid='SYNTHETIC_A')
-    real = org.sanitize_path_component
-    monkeypatch.setattr(org, 'sanitize_path_component', lambda text: '..' if text == 'SYNTHETIC_A' else real(text))  # a hostile id
+    real = org.patient_folder_name
+    monkeypatch.setattr(org, 'patient_folder_name', lambda text: '..' if text == 'SYNTHETIC_A' else real(text))  # a broken name
     with pytest.raises(ValueError, match=re.escape(org.REASON_OUTSIDE_ROOT)):
         organize(src, out)
     assert rows(out) == []
@@ -1203,3 +1211,107 @@ def test_workers_auto_on_a_rerun_without_overwrite_starts_no_pool(tree, monkeypa
     report = organize(src, out, workers='auto')
     assert [r.outcome for r in report.rows] == [org.OUTCOME_SKIPPED] * 3
     assert sizes == [1, 1, 1]  # every patient was skipped in the probe: no processed patient, no sized pool
+
+
+# ---------------------------------------------------------------- path-component contract v2 (spec 2026-12-29)
+
+BOTH_MODES = pytest.mark.parametrize('grouped', [False, True], ids=['plain', 'grouped'])
+REFUSED_IDS = {'PATIENT_ID_INVALID': b'SYNTHETIC_\xff1', 'PATIENT_ID_EMPTY': b'\x00\x00'}  # as OB bytes: a real file holds them
+
+
+def set_id(paths, value, vr='LO'):
+    """Rewrite the PatientID element of every file in `paths`, with the VR given."""
+    for path in list(paths):
+        ds = pydicom.dcmread(path)
+        ds['PatientID'] = pydicom.DataElement('PatientID', vr, value)
+        ds.save_as(path)
+
+
+@BOTH_MODES
+@pytest.mark.parametrize('vr, value, text, name', [
+    ('LO', PID, PID, 'SYNTHETIC_P1-74facd97'),
+    ('LO', 'SYNTHETIC_A\\B', 'SYNTHETIC_A\\B', 'SYNTHETIC_A_B-45e1957a'),
+    ('OB', b'SYNTHETIC_P1', PID, 'SYNTHETIC_P1-74facd97'),
+], ids=['text', 'backslash', 'ascii bytes'])
+def test_the_folder_and_the_report_cell_are_the_contract_name(tree, grouped, vr, value, text, name):
+    src, out = tree
+    planning_study(src / 'p')
+    set_id((src / 'p').iterdir(), value, vr)
+    report = organize(src, out, group_by_patient_id=grouped)
+    assert patient_folder_name(text) == name
+    assert [(r.patient, r.plans, r.outcome) for r in report.rows] == [(name, 1, org.OUTCOME_ORGANIZED)]
+    assert rows(out)[0]['patient'] == name and listing(out) == sorted([name, org.REPORT_NAME])
+
+
+@BOTH_MODES
+@pytest.mark.parametrize('vr', ['OB', 'LO'])
+def test_a_none_or_empty_patient_id_element_is_blank_never_the_text_none(tree, vr, grouped):
+    src, out = tree
+    planning_study(src / 'p')
+    sd.write_ct_series(mk(src / 'q'), np.zeros((2, 4, 4)), patient_id=PID, prefix='mr', modality='MR')
+    set_id((src / 'q').iterdir(), None, vr)
+    report = organize(src, out, group_by_patient_id=grouped)
+    name = patient_folder_name(PID)
+    blank_row = [] if grouped else [(org.sanitize_path_component('q'), org.OUTCOME_REFUSED, org.REASON_NO_ID)]
+    assert [(r.patient, r.outcome, r.reason) for r in report.rows] == [(name, org.OUTCOME_ORGANIZED, ''), *blank_row]
+    assert listing(out) == sorted([name, org.REPORT_NAME])
+
+
+@BOTH_MODES
+@pytest.mark.parametrize('workers', [1, 2])
+@pytest.mark.parametrize('code', REFUSED_IDS)
+def test_a_refused_patient_id_is_one_row_and_no_folder_and_later_patients_are_organized(tree, caplog, code, workers, grouped):
+    src, out = tree
+    label = 'SYNTHETIC a'  # the source folder; sorts before the later patient
+    planning_study(src / label)
+    set_id((src / label).iterdir(), REFUSED_IDS[code], 'OB')
+    if not grouped:  # grouped stops the run on an unreadable header
+        (src / label / 'cut').write_bytes(TRUNCATED)
+    planning_study(src / 'z', pid='synthetic_later')
+    old = mk(out / 'SYNTHETIC_a')  # named as the source label: a refused ID never counts it as kept
+    (old / 'keep.txt').write_text('x')
+    caplog.set_level(logging.DEBUG)
+    report = organize(src, out, workers=workers, overwrite=True, group_by_patient_id=grouped)
+    cell, unreadable = ('', 0) if grouped else ('SYNTHETIC_a', 1)
+    assert [(r.patient, r.plans, r.misc, r.unreadable, r.outcome, r.reason) for r in report.rows] == [
+        (cell, 0, 0, unreadable, org.OUTCOME_REFUSED, code), ('synthetic_later', 1, 0, 0, org.OUTCOME_ORGANIZED, '')]
+    assert [r['reason'] for r in rows(out)] == [code, '']
+    assert listing(out) == sorted(['SYNTHETIC_a', 'synthetic_later', org.REPORT_NAME]) and listing(old) == ['keep.txt']
+    assert counts(caplog) == (0, 0)
+    text = '\n'.join(f'{r.getMessage()}\n{r.exc_text or ""}' for r in caplog.records)
+    for secret in ('SYNTHETIC', 'synthetic_later', str(src.parent), src.parent.as_posix()):
+        assert secret not in text
+
+
+def test_a_grouped_refused_id_is_refused_before_any_full_read(tree, monkeypatch):
+    src, out = tree
+    planning_study(src / 'p')
+    set_id((src / 'p').iterdir(), REFUSED_IDS['PATIENT_ID_EMPTY'], 'OB')
+    monkeypatch.setattr(dicom_io, 'read_header_grouped', lambda path: 1 / 0)  # a read would end as REASON_INTERNAL
+    report = organize(src, out, group_by_patient_id=True)
+    assert [r.reason for r in report.rows] == ['PATIENT_ID_EMPTY']
+
+
+@BOTH_MODES
+def test_a_type_error_from_the_contract_is_not_turned_into_a_refusal(tree, monkeypatch, grouped):
+    src, out = tree
+    planning_study(src / 'p')
+
+    def bug(text):
+        raise TypeError('SYNTHETIC_bug')
+    monkeypatch.setattr(org, 'patient_folder_name', bug)
+    with pytest.raises(TypeError if grouped else org.OrganizeAborted):
+        organize(src, out, group_by_patient_id=grouped)
+    assert [r['reason'] for r in rows(out)] == ([] if grouped else [org.REASON_INTERNAL])
+
+
+@BOTH_MODES
+def test_names_that_differ_only_by_case_are_one_claim(tree, monkeypatch, grouped):
+    """The contract never gives two such names; the claim check stays case-insensitive for the file system."""
+    src, out = tree
+    planning_study(src / 'p1', pid='SYNTHETIC_one')
+    planning_study(src / 'p2', pid='SYNTHETIC_two')
+    monkeypatch.setattr(org, 'patient_folder_name', lambda text: 'SYNTHETIC_X' if text.endswith('one') else 'synthetic_x')
+    report = organize(src, out, group_by_patient_id=grouped)
+    assert [(r.outcome, r.reason) for r in report.rows] == [(org.OUTCOME_ORGANIZED, ''), (org.OUTCOME_REFUSED, org.REASON_NAME_CLAIMED)]
+    assert listing(out) == sorted(['SYNTHETIC_X', org.REPORT_NAME])

@@ -13,3 +13,13 @@ Spec: docs/specs/2026-12-29-path-component-v2.md. Plan: plan.json. Append only, 
 - `dicom_io.patient_id_text` is the helper for task-03 (organize) and convert. It returns the exact text, untrimmed: blank tests stay `.strip()` at the caller.
 - An OB value of odd length is read back with a trailing NUL pad; the helper keeps it, and the contract trims it when the folder name is made.
 - `sanitize_path_component` docstring already says source-folder label only; organize.py still passes PatientIDs to it until task-03.
+
+## task-03
+Tests whose outcome, not just name, changed (one):
+- test_organize_group.py `test_two_ids_differing_only_by_case_produce_one_folder_and_one_name_claimed_row` is now `test_two_ids_differing_only_by_case_or_a_replaced_character_give_two_folders`: one folder and a claim refusal became two organized folders (both cases parametrized).
+
+Notes:
+- Collision tests whose colliding IDs changed (same outcomes) now use IDs that differ only in leading spaces and assert that with `patient_folder_name`: in test_organize.py the plain collision test and both `test_o7_*`; in test_organize_group.py the D9 switched-file test, the K_Z claim-order test and the every-refusal run (there `ext_pid` took the leading space, so it sorts first and stays the organized claimant).
+- `OB` zero-length PatientID reads as `None`; before this change it made a folder named `None`, and convert placed such a series.
+- A `TypeError` from the contract keeps the existing bug paths: an internal-error row and abort in plain mode; in grouped mode it leaves the first pass as `TypeError` with the empty report written.
+- Every failure on the dev machine is a symlink-rights one, each confirmed on unmodified `be0313d`; besides those listed above, one is in test_convert.py.

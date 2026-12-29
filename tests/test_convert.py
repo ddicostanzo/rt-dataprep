@@ -34,6 +34,7 @@ from rt_dataprep import convert as conv
 from rt_dataprep import dicom_io, fluence
 from rt_dataprep import dwell_table, ion_plan_table, masks, plan_table
 from rt_dataprep.organize import organize
+from rt_dataprep.path_component import patient_folder_name
 from rt_dataprep.dicom_io import CaseRefused
 
 PID = 'SYNTHETICPTA'
@@ -735,7 +736,7 @@ def test_a2_9_an_rtstruct_in_another_study_is_organized_and_converts(tmp_path):
     rows = conv.convert(org, out).rows
     assert [(r.folder, r.outcome, r.files) for r in rows] == [
         ('plan_1', 'converted', ['planning_ct.nii.gz', 'liver.nii.gz', 'series.json'])]
-    assert arr(out / PID / 'plan_1' / 'liver.nii.gz').sum() == 27
+    assert arr(out / patient_folder_name(PID) / 'plan_1' / 'liver.nii.gz').sum() == 27
 
 
 def test_organize_then_convert_is_the_same_for_one_worker_and_four(tmp_path):
