@@ -28,7 +28,7 @@ See [Security and data handling](SECURITY.md) before processing clinical exports
 
 ## Install
 
-Requirements: Python **3.12 or newer**, Git, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Requirements: Python **3.13 or newer**, Git, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 The repository includes `uv.lock` for reproducible dependency installation. Runtime dependencies include pydicom, NumPy,
 SimpleITK, DicomRTTool, and scikit-image; no GPU is required.
 
@@ -773,7 +773,7 @@ The API is under active development. Pin a reviewed commit and `uv.lock` when re
 
 Ask the repository owner for read access while the repository is private; Git must be able to authenticate to
 GitHub (an SSH key or `gh auth login`). Then install a tagged release into the training or analysis project's environment,
-using Python 3.12 or newer:
+using Python 3.13 or newer:
 
 ```bash
 # uv project

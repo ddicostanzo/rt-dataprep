@@ -81,7 +81,7 @@ def _submit(executor, task):
         future.set_exception(exc)
         return future
     if not isinstance(executor, _Inline):
-        # shortcut: private stdlib attribute (3.12-3.14). submit wakes the manager before it spawns the worker, so the manager can wait without that worker's sentinel and miss its death (#200); drop when CPython spawns first
+        # shortcut: private stdlib attribute (3.13-3.14). submit wakes the manager before it spawns the worker, so the manager can wait without that worker's sentinel and miss its death (#200); drop when CPython spawns first
         with contextlib.suppress(Exception):  # best effort: the task is submitted, a failed kick only delays seeing a death (#201)
             executor._executor_manager_thread_wakeup.wakeup()
     return future
