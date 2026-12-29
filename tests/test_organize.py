@@ -1213,7 +1213,7 @@ def test_workers_auto_on_a_rerun_without_overwrite_starts_no_pool(tree, monkeypa
     assert sizes == [1, 1, 1]  # every patient was skipped in the probe: no processed patient, no sized pool
 
 
-# ---------------------------------------------------------------- path-component contract v2 (spec 2026-12-29)
+# ---------------------------------------------------------------- path-component contract (spec 2026-12-29)
 
 BOTH_MODES = pytest.mark.parametrize('grouped', [False, True], ids=['plain', 'grouped'])
 REFUSED_IDS = {'PATIENT_ID_INVALID': b'SYNTHETIC_\xff1', 'PATIENT_ID_EMPTY': b'\x00\x00'}  # as OB bytes: a real file holds them

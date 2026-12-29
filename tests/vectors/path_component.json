@@ -1,5 +1,5 @@
 {
-  "path_component_version": 2,
+  "path_component_version": 3,
   "cases": [
     {"name": "digits_unaltered", "steps": [1, 4], "input": "12345", "expected": "12345", "altered": false},
     {"name": "plain_lower", "steps": [4], "input": "a", "expected": "a", "altered": false},
@@ -73,6 +73,10 @@
     {"name": "suffix_non_hex", "steps": [4], "input": "x-0123abcg", "expected": "x-0123abcg", "altered": false},
     {"name": "suffix_nine_chars", "steps": [4], "input": "x-90123abcd", "expected": "x-90123abcd", "altered": false},
     {"name": "lone_high_surrogate", "steps": [1, 5], "input": "\ud800", "refused": "PATIENT_ID_INVALID"},
-    {"name": "lone_low_surrogate_inside", "steps": [1, 5], "input": "x\udfffy", "refused": "PATIENT_ID_INVALID"}
+    {"name": "lone_low_surrogate_inside", "steps": [1, 5], "input": "x\udfffy", "refused": "PATIENT_ID_INVALID"},
+    {"name": "replacement_char_only", "steps": [1], "input": "\ufffd", "refused": "PATIENT_ID_INVALID"},
+    {"name": "replacement_char_first", "steps": [1], "input": "\ufffdx", "refused": "PATIENT_ID_INVALID"},
+    {"name": "replacement_char_inside", "steps": [1], "input": "SYNTHETIC_\ufffd1", "refused": "PATIENT_ID_INVALID"},
+    {"name": "replacement_char_last_padded", "steps": [1], "input": " x\ufffd ", "refused": "PATIENT_ID_INVALID"}
   ]
 }

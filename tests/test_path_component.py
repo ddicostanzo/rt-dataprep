@@ -1,6 +1,6 @@
 """
 Conformance of the vendored path-component contract: src/rt_dataprep/path_component.py and tests/vectors/path_component.json are
-byte copies of ddicostanzo/rt-warehouse commit bb201e7 (packages/contracts). Change them only by vendoring a newer commit and
+byte copies of ddicostanzo/rt-warehouse commit 13220f9 (packages/contracts). Change them only by vendoring a newer commit and
 updating the hashes here. A failing vector is named by its case name, never by its input. All data is synthetic.
 """
 import hashlib
@@ -17,8 +17,8 @@ VECTORS = Path(__file__).parent / 'vectors' / 'path_component.json'
 
 
 @pytest.mark.parametrize('path, digest', [
-    (Path(path_component.__file__), '72beb3914bac4dd7c37fa15d0a65a8450361f996d3d6e0d88d22299707c82fac'),
-    (VECTORS, '107e55128f43c4a1ff1563c426717c661c2c372cdfbccdeb246cbb87d373afe5'),
+    (Path(path_component.__file__), '76b1db301ff4db85281e0cd0068d1ce993b7fd2757a25de0bb7fc59f96b4b86e'),
+    (VECTORS, '18bb4b44c63ffdadae8e8b80dfa233e35a49d11e05f7b94286f34fec37021cd3'),
 ], ids=['module', 'vectors'])
 def test_the_vendored_file_is_byte_identical_to_the_source_commit(path, digest):
     assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
@@ -60,4 +60,4 @@ def test_every_vector_matches_exactly():
             failed.append(case['name'])
         ran += 1
     assert failed == []
-    assert ran == 73
+    assert ran == 77

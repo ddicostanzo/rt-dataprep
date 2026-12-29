@@ -124,7 +124,7 @@ export/
 ```
 
 `organize` reads DICOM files with a DICOM preamble and copies them into `<patient>/plan_<n>/` plus `misc_files/` as needed.
-The patient directory name is built from the PatientID by the path-component rule shared with the other pipeline tools (version 2,
+The patient directory name is built from the PatientID by the path-component rule shared with the other pipeline tools (version 3,
 `src/rt_dataprep/path_component.py`). It is not an anonymous identifier:
 
 - Spaces and NULs around the ID are dropped. Every other character outside `A-Z a-z 0-9 . _ -`, a path separator included, becomes `_`.
