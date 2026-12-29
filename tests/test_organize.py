@@ -1283,6 +1283,24 @@ def test_a_refused_patient_id_is_one_row_and_no_folder_and_later_patients_are_or
         assert secret not in text
 
 
+@BOTH_MODES
+def test_two_ids_that_decode_to_one_text_are_refused_never_merged(tree, grouped):
+    # pydicom decodes a byte that is invalid in the declared character set to U+FFFD, whatever the byte was
+    src, out = tree
+    for folder, raw in (('a', b'synthetic_\xe9'), ('b', b'synthetic_\xe8')):
+        planning_study(src / folder, pid='synthetic_QQ')
+        for path in (src / folder).iterdir():
+            ds = pydicom.dcmread(path)
+            ds.SpecificCharacterSet = 'ISO_IR 192'
+            ds.save_as(path)
+            path.write_bytes(path.read_bytes().replace(b'synthetic_QQ', raw + b' '))
+        ds = pydicom.dcmread(next((src / folder).iterdir()))
+        assert ds.SpecificCharacterSet == 'ISO_IR 192' and ds.PatientID == 'synthetic_\ufffd'
+    report = organize(src, out, group_by_patient_id=grouped)
+    assert {(r.outcome, r.reason) for r in report.rows} == {(org.OUTCOME_REFUSED, 'PATIENT_ID_INVALID')}
+    assert [p for p in out.iterdir() if p.is_dir()] == []
+
+
 def test_a_grouped_refused_id_is_refused_before_any_full_read(tree, monkeypatch):
     src, out = tree
     planning_study(src / 'p')

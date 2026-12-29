@@ -26,3 +26,8 @@ Notes:
 
 ## review
 - test_organize.py: the truncated synthetic file is now named `cut`, and the `stale` fixture globs `ct*`. The PHI commit guard flags the DICOM file extension on any changed line outside tests/fixtures; organize finds files by preamble, so the extension tests nothing.
+
+## review-loop-pass-1
+- Plan check: 29 of 30 criteria met, 1 partly (the renamed synthetic files, explained above). Three trivial points fixed.
+- BLOCKING, older than this branch, fixed (spec D3a): IDs with an undecodable byte could be merged into one patient in grouped mode.
+- Deferred, older than this branch: in grouped mode, slices whose ID is refused do not reach the split-series guard, so the patient owning the rest of the series is published short with no sign on its row.

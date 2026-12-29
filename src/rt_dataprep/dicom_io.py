@@ -261,12 +261,11 @@ def _read_dataset(path, read):
 
 
 def patient_id_text(value):
-    """The PatientID text of a pydicom tag value, '' for None: a MultiValue gets back the backslash that split it; bytes (a malformed VR) are ASCII, any other byte a surrogate."""
+    """The PatientID text of a pydicom tag value, '' for None: a MultiValue gets back the backslash that split it; bytes (a malformed VR) are ASCII; an undecodable byte is a surrogate."""
     if isinstance(value, bytes):
         return value.decode('ascii', 'surrogateescape')  # path_component refuses a surrogate: never a guessed name
-    if isinstance(value, MultiValue):
-        return '\\'.join(str(part) for part in value)
-    return '' if value is None else str(value)
+    text = '\\'.join(str(part) for part in value) if isinstance(value, MultiValue) else '' if value is None else str(value)
+    return text.replace('\ufffd', '\udcfd')  # pydicom's mark for an undecodable byte: two IDs can share it, so it is refused as well
 
 
 def _ids_from(values):
