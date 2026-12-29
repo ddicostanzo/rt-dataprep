@@ -134,16 +134,17 @@ The patient directory name is built from the PatientID by the path-component rul
   `SITE1/0001` is `SITE1_0001-c62fdeb5`; `12345` stays `12345`.
 - An ID that cannot be named is refused, never filed under a default name: its `reason` in `organize_report.csv` is
   `PATIENT_ID_EMPTY` (nothing is left of it) or `PATIENT_ID_INVALID` (it is not valid text), and the run goes on.
-- IDs that differ, even only in letter case or in a replaced character, are separate patients, with no warning. If one person was
-  entered under two spellings, reconcile them before organizing, or that person can end up in both train and test.
+- IDs that differ in more than surrounding spaces, even only in letter case or in a replaced character, are separate patients, with no
+  warning. If one person was entered under two spellings, reconcile them before organizing, or that person can end up in both train
+  and test.
 
 **Upgrading from 0.5.0 or earlier: use new output roots.** Most patient directory names change. Organize, convert and preprocess
 into new, empty roots, then build a new manifest and split. In an old root, even with `--overwrite`, a renamed patient would be
 listed twice, under the old and the new name, and could be in both train and test. See also
 [Manifests and patient splits](#manifests-and-patient-splits).
 
-A source folder containing multiple
-nonblank PatientIDs is refused. Files are copied, never moved, renamed, or deleted in the source tree.
+A source folder containing multiple nonblank PatientIDs is refused. Files are copied, never moved, renamed, or deleted in the source
+tree.
 
 Zip archives in a source folder are read too, recognized by content rather than extension. Stored and deflate
 members are supported (bzip2 and lzma are not); encrypted members, a zip inside a zip, and tar/7z/gzip archives are not. Before anything is

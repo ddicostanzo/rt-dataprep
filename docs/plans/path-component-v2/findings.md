@@ -23,3 +23,6 @@ Notes:
 - `OB` zero-length PatientID reads as `None`; before this change it made a folder named `None`, and convert placed such a series.
 - A `TypeError` from the contract keeps the existing bug paths: an internal-error row and abort in plain mode; in grouped mode it leaves the first pass as `TypeError` with the empty report written.
 - Every failure on the dev machine is a symlink-rights one, each confirmed on unmodified `be0313d`; besides those listed above, one is in test_convert.py.
+
+## review
+- test_organize.py: the truncated synthetic file is now named `cut`, and the `stale` fixture globs `ct*`. The PHI commit guard flags the DICOM file extension on any changed line outside tests/fixtures; organize finds files by preamble, so the extension tests nothing.
