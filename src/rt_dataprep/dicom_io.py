@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import pydicom
 import SimpleITK as sitk
+from pydicom.multival import MultiValue
 
 REASON_UNREADABLE = 'DICOM header is unreadable'
 REASON_HEADER_IO = 'DICOM file could not be opened or read'
@@ -259,10 +260,20 @@ def _read_dataset(path, read):
     return result
 
 
+def patient_id_text(value):
+    """The PatientID text of a pydicom tag value, '' for None: a MultiValue gets back the backslash that split it; bytes (a malformed VR) are ASCII, any other byte a surrogate."""
+    if isinstance(value, bytes):
+        return value.decode('ascii', 'surrogateescape')  # path_component refuses a surrogate: never a guessed name
+    if isinstance(value, MultiValue):
+        return '\\'.join(str(part) for part in value)
+    return '' if value is None else str(value)
+
+
 def _ids_from(values):
     """HeaderIds from the three raw tag values (None for an absent one): a blank PatientID (None, '' or whitespace) is None."""
-    patient, sop, series = (None if value is None else str(value) for value in values)
-    return HeaderIds(patient if patient is not None and patient.strip() else None, sop or '', series or '')
+    patient = patient_id_text(values[0])
+    sop, series = ('' if value is None else str(value) for value in values[1:])
+    return HeaderIds(patient if patient.strip() else None, sop, series)
 
 
 def read_header_ids(path):
@@ -300,7 +311,7 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 
 
 def sanitize_path_component(value, fallback='UNKNOWN'):
-    """A single safe path component from an untrusted value (a PatientID): no separator, no traversal, <= 64 chars."""
+    """A report label from a source folder name, not a patient folder (path_component names those): no separator, no traversal, <= 64 chars."""
     if value is None:
         return fallback
     # A separator becomes "_" like any other unsafe character: keeping only the text after the last one gave the ids

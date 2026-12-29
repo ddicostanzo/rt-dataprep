@@ -14,6 +14,7 @@ from pathlib import Path
 import pydicom
 import pytest
 import SimpleITK as sitk
+from pydicom.multival import MultiValue
 
 import synthetic_dicom as sd
 from rt_dataprep import dicom_io
@@ -1010,7 +1011,8 @@ def test_an_error_in_our_own_code_propagates_and_is_not_unreadable(tmp_path, mon
         dicom_io.read_header_ids(path)
 
 
-@pytest.mark.parametrize('tags', [{'PatientID': ''}, {'PatientID': '   '}, {'PatientID': None}], ids=['empty', 'spaces', 'missing'])
+@pytest.mark.parametrize('tags', [{'PatientID': ''}, {'PatientID': '   '}, {'PatientID': None}, {'PatientID': '\t '}],
+                         ids=['empty', 'spaces', 'missing', 'tab'])
 def test_a_blank_patient_id_is_reported_as_none(tmp_path, tags):
     path, ct = _one_ct(tmp_path, tags=tags)
     ids = dicom_io.read_header_ids(path)
@@ -1033,6 +1035,41 @@ def test_the_patient_id_is_the_exact_header_string(tmp_path):
     other, _ = _one_ct(tmp_path, 'other', patient_id='synthetic_case1')
     assert dicom_io.read_header_ids(path).patient_id == 'SYNTHETIC_Case1'  # not stripped of case, not sanitized
     assert dicom_io.read_header_ids(other).patient_id == 'synthetic_case1'
+
+
+@pytest.mark.parametrize('value, text', [
+    (None, ''),
+    (' SYNTHETIC_Case1 ', ' SYNTHETIC_Case1 '),
+    (MultiValue(str, ['SYNTHETIC_A', 'SYNTHETIC_B']), 'SYNTHETIC_A\\SYNTHETIC_B'),
+    (b'SYNTHETIC_A', 'SYNTHETIC_A'),
+    (b'SYNTHETIC_\xff', 'SYNTHETIC_\udcff'),
+    (7, '7'),
+], ids=['none', 'str', 'multivalue', 'ascii bytes', 'other bytes', 'other type'])
+def test_patient_id_text(value, text):
+    assert dicom_io.patient_id_text(value) == text
+
+
+@pytest.mark.parametrize('vr, value, patient_id', [
+    ('LO', 'SYNTHETIC_A\\SYNTHETIC_B', 'SYNTHETIC_A\\SYNTHETIC_B'),
+    ('LO', ' SYNTHETIC_A', ' SYNTHETIC_A'),
+    ('OB', b'SYNTHETIC_A1', 'SYNTHETIC_A1'),
+    ('OB', b'SYNTHETIC_\xff1', 'SYNTHETIC_\udcff1'),
+    ('OB', b'\x00\x00', '\x00\x00'),  # NUL is not whitespace: the path contract refuses it, later
+    ('OB', b'', None),
+    ('OB', b'  ', None),
+    ('OB', b'\t\t', None),
+], ids=['backslash', 'leading space', 'ascii bytes', 'other bytes', 'nul bytes', 'empty bytes', 'space bytes', 'tab bytes'])
+def test_read_header_ids_gives_the_text_of_an_unusual_patient_id_silently(tmp_path, caplog, vr, value, patient_id):
+    path, _ = _one_ct(tmp_path)
+    ds = pydicom.dcmread(path)
+    ds['PatientID'] = pydicom.DataElement('PatientID', vr, value)
+    ds.save_as(path)
+    assert pydicom.dcmread(path)['PatientID'].VR == vr  # the file really holds the unusual element
+    with warnings.catch_warnings(record=True) as caught, caplog.at_level(logging.DEBUG):
+        warnings.simplefilter('always')
+        ids = dicom_io.read_header_ids(path)
+    assert ids.patient_id == patient_id
+    assert caught == [] and caplog.records == []
 
 
 def _invalid_series_uid(folder):
