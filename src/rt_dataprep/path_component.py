@@ -1,4 +1,4 @@
-"""Path-component contract v2: turn a DICOM PatientID into one safe folder name.
+"""Path-component contract v3: turn a DICOM PatientID into one safe folder name.
 
 ``patient_folder_name`` is the owner's rule of 2026-12-15, shared by the tools that write one folder per
 patient. This file imports only the Python standard library and nothing from the other contract files, so a
@@ -9,7 +9,8 @@ win.
 The rule, in this order (``id`` is the PatientID as a ``str``):
 
 1. Trim leading and trailing space and NUL (DICOM value padding), nothing else. If nothing is left, refuse
-   with ``PATIENT_ID_EMPTY``. There is no ``UNKNOWN`` folder.
+   with ``PATIENT_ID_EMPTY``. There is no ``UNKNOWN`` folder. If the trimmed id contains U+FFFD, refuse with
+   ``PATIENT_ID_INVALID``.
 2. Replace each code point outside ``[A-Za-z0-9._-]`` with one ``_``. Runs are not collapsed.
 3. Rewrite degenerate names. (a) A leading ``.`` or ``-`` becomes ``_`` (one character); then a trailing ``.``
    becomes ``_`` (one character). (b) If the stem (the part before the first ``.``) is a Windows reserved
@@ -20,7 +21,8 @@ The rule, in this order (``id`` is the PatientID as a ``str``):
    trimmed id (UTF-8), so the result is at most 64 characters. If not altered, the result is the trimmed id.
 
 Version 2 (owner, 2026-12-28, #103) added the leading ``-`` to step 3a, so no name reads as a command-line
-option; version 1 kept it.
+option; version 1 kept it. Version 3 (owner, 2026-12-29, #105) added the U+FFFD refusal to step 1: a decoder
+writes U+FFFD in place of bytes it cannot decode, so two different ids can become the same text.
 
 A ``None`` id is refused as ``PATIENT_ID_EMPTY``; a lone surrogate (no UTF-8 encoding) is refused as
 ``PATIENT_ID_INVALID``; any other type is a ``TypeError``. The input is PHI, so no message, ``repr``,
@@ -33,7 +35,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-PATH_COMPONENT_VERSION: int = 2
+PATH_COMPONENT_VERSION: int = 3
 MAX_PATH_COMPONENT: int = 64
 
 _TRIM = " \x00"  # O1: space and NUL only.
@@ -94,6 +96,8 @@ def patient_folder_name(patient_id: str | None) -> str:
     trimmed = str.strip(patient_id, _TRIM)
     if not trimmed:
         raise PatientIdRefused("PATIENT_ID_EMPTY")
+    if "\ufffd" in trimmed:
+        raise PatientIdRefused("PATIENT_ID_INVALID")
 
     # Step 2.
     name = _UNSAFE.sub("_", trimmed)

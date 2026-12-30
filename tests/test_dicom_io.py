@@ -1044,7 +1044,7 @@ def test_the_patient_id_is_the_exact_header_string(tmp_path):
     (b'SYNTHETIC_A', 'SYNTHETIC_A'),
     (b'SYNTHETIC_\xff', 'SYNTHETIC_\udcff'),
     (7, '7'),
-    ('SYNTHETIC_\ufffd', 'SYNTHETIC_\udcfd'),
+    ('SYNTHETIC_\ufffd', 'SYNTHETIC_\ufffd'),
 ], ids=['none', 'str', 'multivalue', 'ascii bytes', 'other bytes', 'other type', 'undecodable'])
 def test_patient_id_text(value, text):
     assert dicom_io.patient_id_text(value) == text

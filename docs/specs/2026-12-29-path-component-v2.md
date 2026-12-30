@@ -40,11 +40,11 @@ so the folder name is built from brackets and quotes.
   `str()`. The `bytes` rule is an agent default. Every place in organize that groups, compares or names by PatientID, and
   convert's blank-ID test, uses the helper. If convert kept its own test, a malformed blank ID that organize now copies to
   `misc_files` would count as a real ID there and be placed in a plan of the folder's patient.
-- **D3a** (added in review, 2026-12-29; not yet seen by the owner) An ID holding U+FFFD is refused as `PATIENT_ID_INVALID`.
+- **D3a** (added in review, kept by the owner on 2026-12-29; part of the contract since version 3, rt-warehouse `13220f9`) An ID holding U+FFFD is refused as `PATIENT_ID_INVALID`.
   pydicom puts that character in place of most bytes that are invalid in the declared character set (after some ISO 2022
   escapes it falls back to Latin-1 with no mark; those IDs are still organized), so two different IDs can
-  become one text, and grouped mode then filed both patients as one with no warning. The contract alone would name such an
-  ID, so another tool can organize a patient that is refused here.
+  become one text, and grouped mode then filed both patients as one with no warning. Version 2 of the contract named such an
+  ID, so this was a local rule in `patient_id_text` until version 3 was vendored.
 - **D4** (agent default) An ID the contract refuses makes a `refused` row whose reason is exactly the contract's code
   (`PATIENT_ID_EMPTY` or `PATIENT_ID_INVALID`). Nothing is written for that patient and the run goes on. The row's
   `patient` cell is the source folder label in plain mode, as for other refusals without a usable ID, and empty in grouped
