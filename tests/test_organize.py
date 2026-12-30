@@ -1301,6 +1301,34 @@ def test_two_ids_that_decode_to_one_text_are_refused_never_merged(tree, grouped)
     assert [p for p in out.iterdir() if p.is_dir()] == []
 
 
+@BOTH_MODES
+@pytest.mark.parametrize('charset, elements', [
+    # A4 alone is invalid GB 2312: pydicom falls back to Latin-1, where it is the character A1E8 is in GB 2312
+    (['', 'ISO 2022 IR 58'], (b'LO\x0c\x00synth\x1b$)A\xa1\xe8 ', b'LO\x0c\x00synth\x1b$)A\xa4  ')),
+    # a sequence element whose value is not a sequence reads as an empty one, whatever the value is
+    (None, (b'SQ\x00\x00\x0c\x00\x00\x00synthetic_01', b'SQ\x00\x00\x0c\x00\x00\x00synthetic_02')),
+], ids=['escape', 'sequence'])
+def test_two_ids_that_read_alike_with_no_mark_are_refused_never_merged(tree, grouped, charset, elements):
+    src, out = tree
+    texts = set()
+    for folder, element in zip('ab', elements, strict=True):
+        planning_study(src / folder, pid='synthetic_QQ')
+        for path in (src / folder).iterdir():
+            if charset:
+                ds = pydicom.dcmread(path)
+                ds.SpecificCharacterSet = charset
+                ds.save_as(path)
+            data = path.read_bytes()
+            assert data.count(b'LO\x0c\x00synthetic_QQ') == 1
+            path.write_bytes(data.replace(b'LO\x0c\x00synthetic_QQ', element))
+        with dicom_io._pydicom_quiet():
+            texts.add(str(pydicom.dcmread(path).PatientID))
+    assert len(texts) == 1 and '\ufffd' not in texts.pop()  # the two raw IDs differ; what pydicom gives does not
+    report = organize(src, out, group_by_patient_id=grouped)
+    assert {(r.outcome, r.reason) for r in report.rows} == {(org.OUTCOME_REFUSED, 'PATIENT_ID_INVALID')}
+    assert [p for p in out.iterdir() if p.is_dir()] == []
+
+
 def test_a_grouped_refused_id_is_refused_before_any_full_read(tree, monkeypatch):
     src, out = tree
     planning_study(src / 'p')
@@ -1318,7 +1346,7 @@ def test_a_type_error_from_the_contract_is_not_turned_into_a_refusal(tree, monke
     def bug(text):
         raise TypeError('SYNTHETIC_bug')
     monkeypatch.setattr(org, 'patient_folder_name', bug)
-    with pytest.raises(TypeError if grouped else org.OrganizeAborted):
+    with pytest.raises(org.OrganizeAborted):
         organize(src, out, group_by_patient_id=grouped)
     assert [r['reason'] for r in rows(out)] == ([] if grouped else [org.REASON_INTERNAL])
 

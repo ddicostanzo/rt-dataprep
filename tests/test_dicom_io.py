@@ -1045,7 +1045,12 @@ def test_the_patient_id_is_the_exact_header_string(tmp_path):
     (b'SYNTHETIC_\xff', 'SYNTHETIC_\udcff'),
     (7, '7'),
     ('SYNTHETIC_\ufffd', 'SYNTHETIC_\ufffd'),
-], ids=['none', 'str', 'multivalue', 'ascii bytes', 'other bytes', 'other type', 'undecodable'])
+    ('SYNTHETIC_\x1b$)A\xa4', 'SYNTHETIC_\x1b$)A\xa4\ufffd'),
+    (MultiValue(str, ['SYNTHETIC_\x1b$)A\xa4', 'B']), 'SYNTHETIC_\x1b$)A\xa4\\B\ufffd'),
+    (pydicom.Sequence([]), '\ufffd'),
+    (pydicom.Sequence([pydicom.Dataset()]), '\ufffd'),
+], ids=['none', 'str', 'multivalue', 'ascii bytes', 'other bytes', 'other type', 'undecodable', 'escape', 'escape in a multivalue',
+        'empty sequence', 'sequence'])
 def test_patient_id_text(value, text):
     assert dicom_io.patient_id_text(value) == text
 

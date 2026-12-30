@@ -60,7 +60,8 @@ wrong patient.
   with a fixed reason. A file that reads but is not valid DICOM stays D4.
 - D8 (review S2) The split-series guard (#71) is kept: the first pass keeps the (SOPInstanceUID, SeriesInstanceUID)
   pairs of blank-ID files; a unit holding a series that also has blank-ID slices not already present in the unit (the
-  same "already present" rule as today, organize.py `_read_folder`) is refused `REASON_SPLIT_SERIES`.
+  same "already present" rule as today, organize.py `_read_folder`) is refused `REASON_SPLIT_SERIES`. **Extended (#404)**:
+  files whose PatientID the path contract refuses count like blank-ID files here; they stay in their own refused unit.
 - D9 (review C1) Second read: task A re-reads the unit's headers in full. If any file now has a blank PatientID or a
   different PatientID than in the first pass, the unit is **refused** with a new fixed reason (source changed during
   the run); the run goes on.

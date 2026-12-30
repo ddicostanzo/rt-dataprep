@@ -313,9 +313,16 @@ def test_follow_up_tasks_share_the_slots_and_results_carry_the_index(workers, mo
 
 
 @BOTH
-def test_abort_on_a_read_result_starts_no_new_patient_but_finishes_started_ones(workers):
-    tasks = [Task(w.echo, (i,)) for i in range(3)]
-    handle = lambda i, r: ABORT if r == 0 else Task(w.echo, (f'copy {i}',)) if isinstance(r, int) else None  # noqa: E731
+def test_abort_on_a_read_result_starts_no_new_patient_but_finishes_started_ones(workers, tmp_path):
+    aborted = tmp_path / 'aborted'  # task 1 ends only after the abort: ending first, it would free its slot for task 2 (#404)
+    tasks = [Task(w.echo, (0,)), Task(w.after_file, (1, aborted, 0)), Task(w.echo, (2,))]
+
+    def handle(i, r):
+        if r == 0:
+            aborted.touch()
+            return ABORT
+        return Task(w.echo, (f'copy {i}',)) if isinstance(r, int) else None
+
     delivered, error = run_guarded(workers, tasks, handle)
     assert error is None and delivered[0] == (0, 0)
     assert all(i < workers for i, _ in delivered)  # only the first N were started; 2 never is

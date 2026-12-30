@@ -800,6 +800,36 @@ def test_blank_id_files_of_a_series_the_patient_does_not_hold_do_not_refuse_it(t
     assert [r.outcome for r in report.rows] == [org.OUTCOME_ORGANIZED] * 2
 
 
+REFUSED = pydicom.DataElement('PatientID', 'OB', b'SYNTHETIC_\xff1')  # a real file holds it; the path contract refuses it
+
+
+def with_refused_id(path):
+    ds = pydicom.dcmread(path)
+    ds['PatientID'] = REFUSED
+    ds.save_as(path)
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_a_series_with_slices_of_a_refused_id_refuses_its_patient_too(tmp_path, workers):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    with_refused_id(layout.files[ml.PATIENT_A][0])  # one of the two slices of series a1
+    assert first_pass(layout.root).blank == 0  # it is in a (refused) unit, not a blank-ID file
+    report = grouped(layout.root, tmp_path / 'out', workers=workers)
+    assert {(r.patient, r.outcome, r.reason) for r in report.rows} == {
+        (A, org.OUTCOME_REFUSED, org.REASON_SPLIT_SERIES), (B, org.OUTCOME_ORGANIZED, ''), ('', org.OUTCOME_REFUSED, 'PATIENT_ID_INVALID')}
+    assert not (tmp_path / 'out' / A).exists()
+
+
+def test_a_refused_id_copy_of_a_slice_or_a_series_of_its_own_takes_nothing_away(tmp_path):
+    layout = ml.build_mim_layout(tmp_path / 'src')
+    original = pydicom.dcmread(layout.files[ml.PATIENT_A][0], stop_before_pixels=True)
+    copy, _ = ml.write_instance(layout.root / 'copies', ml.PATIENT_A, original.SeriesInstanceUID, original.StudyInstanceUID, sop_uid=original.SOPInstanceUID)
+    other, _ = ml.write_instance(layout.root / 'elsewhere', ml.PATIENT_A, generate_uid(), generate_uid())
+    with_refused_id(copy), with_refused_id(other)
+    report = grouped(layout.root, tmp_path / 'out')
+    assert {(r.patient, r.outcome) for r in report.rows} == {(A, org.OUTCOME_ORGANIZED), (B, org.OUTCOME_ORGANIZED), ('', org.OUTCOME_REFUSED)}
+
+
 # ---------------------------------------------------------------- D9: changed between the two reads
 
 CHANGES = {'blank': None, 'empty': '', 'whitespace': '   ', 'another id': ml.PATIENT_B}

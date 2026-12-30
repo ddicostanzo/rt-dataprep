@@ -32,7 +32,7 @@ REASON_NAME_CLAIMED = 'another folder of this run already maps to this output na
 REASON_MIXED_IDS = 'source folder holds more than one PatientID'
 REASON_NO_DICOM = 'source folder holds no readable DICOM file'
 REASON_NO_ID = 'source folder holds no file with a PatientID'
-REASON_SPLIT_SERIES = 'a series holds files with and without a PatientID'
+REASON_SPLIT_SERIES = 'a series holds files with and without a usable PatientID'
 REASON_OUTSIDE_ROOT = 'output folder resolves outside the output root'
 REASON_IO_ERROR = 'file system error while reading or copying; nothing kept for this patient'
 REASON_OUTSIDE_SRC = 'output root is the source root or inside it'
@@ -104,7 +104,7 @@ def organize(src_root, out_root, *, exclude_models=('Acuity',), workers=1, overw
     counted, never copied. ValueError(REASON_FIRST_PASS_IO, REASON_FIRST_PASS_LINK or REASON_FIRST_PASS_UNREADABLE) stops the run before
     anything is copied, the empty report written.
     _read_fn, _copy_fn: internal test seams, replace the per-patient read (task A) and copy (task B) only (module-level, picklable). In grouped
-    mode they take the Unit where they take a folder, and _read_fn gets the first pass's blank (SOPInstanceUID, SeriesInstanceUID) pairs as a last argument.
+    mode they take the Unit where they take a folder, and _read_fn gets the first pass's blank-ID and refused-ID (SOPInstanceUID, SeriesInstanceUID) pairs as a last argument.
     """
     src_root, out_root = Path(src_root), Path(out_root)
     if out_root.resolve().is_relative_to(src_root.resolve()):  # before any mkdir: it would be walked as a patient folder
@@ -344,7 +344,7 @@ def _pair(ds):
 def _plan_patient(name, headers, blank_pairs, left_over, exclude_models, skip_root, unreadable, walked, reading):
     """
     The first seven fields of _read_patient's result for one patient whose single PatientID is settled: `headers` are its files with a PatientID,
-    `blank_pairs` the (SOPInstanceUID, SeriesInstanceUID) of the blank-ID files (the split-series guard), `left_over` the paths that follow
+    `blank_pairs` the (SOPInstanceUID, SeriesInstanceUID) of the blank-ID files, in grouped mode the refused-ID ones too (the split-series guard), `left_over` the paths that follow
     _group's own into misc_files (a folder's blank-ID and unreadable files; none in grouped mode, where those are counted and not copied).
     """
     refused = lambda reason: (name, (PatientRow(name, 0, 0, unreadable, OUTCOME_REFUSED, reason), True), [], [], unreadable, walked, reading)  # noqa: E731
@@ -365,7 +365,7 @@ def _plan_patient(name, headers, blank_pairs, left_over, exclude_models, skip_ro
 def _read_unit(unit, exclude_models, skip_root, _staging_parent, blank_series):
     """
     Grouped task A: _read_patient's result for one Unit, read from the unit's own paths only (no walk, no zip staging: staging None, zips 0).
-    Every file is read in full (D9, D10); `blank_series` is the first pass's blank-ID (SOPInstanceUID, SeriesInstanceUID) set (D8). The unit's
+    Every file is read in full (D9, D10); `blank_series` is the first pass's blank-ID and refused-ID (SOPInstanceUID, SeriesInstanceUID) set (D8). The unit's
     folder name is every row's name. Refused, the run going on: a unit whose ID has no folder name (its contract code, before any read); else a
     file that is blank or holds another PatientID than the first pass saw, compared as the exact PatientID text (REASON_SOURCE_CHANGED, D9);
     else a file that no longer reads in full (REASON_FULL_READ_FAILED, D10).
@@ -492,7 +492,7 @@ class Unit(NamedTuple):
 
 class FirstPass(NamedTuple):
     units: list  # [Unit], ordered by the exact patient_id string
-    blank_series: frozenset  # {(SOPInstanceUID, SeriesInstanceUID)} of every blank-ID file (the split-series guard, D8)
+    blank_series: frozenset  # {(SOPInstanceUID, SeriesInstanceUID)} of every blank-ID or refused-ID file (the split-series guard, D8)
     blank: int  # DICOM files with a blank PatientID: in no unit
     unreadable: int  # files with the preamble whose tag-limited header read fails: in no unit
     zips: int  # zip archives: not opened
@@ -532,10 +532,10 @@ def _first_pass(src_root, workers):
         if failure is not None:  # already logged by _worker (fixed reason; or type and crash site)
             failures.append(failure.reason)
             return pool.ABORT  # no further batch is submitted
-        ids, blank_pairs, bad, skipped = value
+        ids, blank_pairs, refused_pairs, bad, skipped = value
         for path, patient_id in ids:
             by_id[patient_id].append(path)
-        pairs.update(blank_pairs)
+        pairs.update(blank_pairs, refused_pairs)
         blank, unreadable, zips = blank + len(blank_pairs), unreadable + bad, zips + skipped
         return None
 
@@ -560,11 +560,11 @@ def _unit(patient_id, paths):
 def _read_batch(_label, paths):
     """
     First-pass task for one batch of files: ([(path, exact PatientID)], [(SOPInstanceUID, SeriesInstanceUID) of blank-ID files],
-    unreadable count, zip count). An OSError from the preamble check or a HeaderIOError propagates (D7: _worker makes it the I/O row);
+    [the same of files whose ID the path contract refuses], unreadable count, zip count). An OSError from the preamble check or a HeaderIOError propagates (D7: _worker makes it the I/O row);
     a plain OSError from read_header_ids is pydicom-origin (D4). A tag-limited read with no PatientID, SOPInstanceUID or
     SeriesInstanceUID at all is unreadable, not blank: pydicom reads a file cut at bytes 132-140 as an empty dataset.
     """
-    ids, blank, unreadable, zips = [], [], 0, 0
+    ids, blank, refused, unreadable, zips = [], [], [], 0, 0
     for path in paths:
         os.stat(path)  # a file gone since the walk, or a dangling link, raises here (D7) instead of being skipped uncounted
         kind = _has_preamble(path)
@@ -581,11 +581,13 @@ def _read_batch(_label, paths):
             continue
         if found.patient_id is not None:
             ids.append((path, found.patient_id))
+            if _unit(found.patient_id, []).refusal:  # a contract bug (TypeError) surfaces here, where _worker makes it REASON_INTERNAL
+                refused.append((found.sop_instance_uid, found.series_instance_uid))
         elif found.sop_instance_uid or found.series_instance_uid:
             blank.append((found.sop_instance_uid, found.series_instance_uid))
         else:
             unreadable += 1
-    return ids, blank, unreadable, zips
+    return ids, blank, refused, unreadable, zips
 
 
 def _zip_scan(path):

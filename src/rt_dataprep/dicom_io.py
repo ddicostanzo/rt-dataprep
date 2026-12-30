@@ -261,10 +261,18 @@ def _read_dataset(path, read):
 
 
 def patient_id_text(value):
-    """The PatientID text of a pydicom tag value, '' for None: a MultiValue gets back the backslash that split it; bytes (a malformed VR) are ASCII, any other byte a surrogate."""
+    """
+    The PatientID text of a pydicom tag value, '' for None: a MultiValue gets back the backslash that split it; bytes (a malformed VR) are
+    ASCII, any other byte a surrogate. A value that two different raw IDs can share holds U+FFFD. path_component refuses both marks.
+    """
     if isinstance(value, bytes):
         return value.decode('ascii', 'surrogateescape')  # path_component refuses a surrogate: never a guessed name
-    return '\\'.join(str(part) for part in value) if isinstance(value, MultiValue) else '' if value is None else str(value)
+    if isinstance(value, pydicom.Sequence):  # VR SQ: a value that is not a sequence reads as an empty one, whatever it held
+        return '\ufffd'
+    text = '\\'.join(str(part) for part in value) if isinstance(value, MultiValue) else '' if value is None else str(value)
+    # An escape left in the text: pydicom fell back to the first character set with no mark, or it is ISO 2022 IR 58, where it always stays
+    # shortcut: a valid IR 58 ID is refused too, the text cannot tell them apart; decode the raw bytes strictly if such exports turn up
+    return text + '\ufffd' if '\x1b' in text else text
 
 
 def _ids_from(values):

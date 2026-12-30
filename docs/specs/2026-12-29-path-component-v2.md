@@ -41,10 +41,14 @@ so the folder name is built from brackets and quotes.
   convert's blank-ID test, uses the helper. If convert kept its own test, a malformed blank ID that organize now copies to
   `misc_files` would count as a real ID there and be placed in a plan of the folder's patient.
 - **D3a** (added in review, kept by the owner on 2026-12-29; part of the contract since version 3, rt-warehouse `13220f9`) An ID holding U+FFFD is refused as `PATIENT_ID_INVALID`.
-  pydicom puts that character in place of most bytes that are invalid in the declared character set (after some ISO 2022
-  escapes it falls back to Latin-1 with no mark; those IDs are still organized), so two different IDs can
+  pydicom puts that character in place of most bytes that are invalid in the declared character set, so two different IDs can
   become one text, and grouped mode then filed both patients as one with no warning. Version 2 of the contract named such an
   ID, so this was a local rule in `patient_id_text` until version 3 was vendored.
+- **D3b** (#404) `patient_id_text` adds U+FFFD, so the contract refuses the ID, in the two cases where pydicom loses the
+  difference between two IDs with no mark. (1) VR `SQ`: a value that is not a sequence reads as an empty one. (2) An escape
+  character left in the text: after an ISO 2022 escape, invalid bytes are decoded with the first character set. For ISO 2022
+  IR 58 the escape also stays in a valid ID, and the text does not show which it was, so every ID with an IR 58 escape is
+  refused.
 - **D4** (agent default) An ID the contract refuses makes a `refused` row whose reason is exactly the contract's code
   (`PATIENT_ID_EMPTY` or `PATIENT_ID_INVALID`). Nothing is written for that patient and the run goes on. The row's
   `patient` cell is the source folder label in plain mode, as for other refusals without a usable ID, and empty in grouped
