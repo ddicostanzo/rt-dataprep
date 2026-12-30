@@ -203,7 +203,7 @@ A patient is refused (a `refused` row in `organize_report.csv`, nothing kept for
 
 | Cause | Fixed reason |
 | --- | --- |
-| A series holds files with and without a PatientID (blank-ID files of the same series that are not already among the patient's files) | `a series holds files with and without a PatientID` |
+| A series holds files with and without a usable PatientID (files of the same series whose ID is blank or refused, and that are not already among the patient's files) | `a series holds files with and without a usable PatientID` |
 | A file changed between the first pass and the full read: it is now blank or holds another PatientID | `source changed during the run: a file is now blank or holds another PatientID; nothing kept for this patient` |
 | A header read in the first pass but unreadable on the full read (for example a damaged value late in the header) | `a header is unreadable on the full read; nothing kept for this patient` |
 | The PatientID cannot be made into a directory name; the row's `patient` cell is empty | `PATIENT_ID_EMPTY` or `PATIENT_ID_INVALID` |
